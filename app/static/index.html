@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OwnAlpha demo</title>
+<style>
+  :root { --bg:#f6f5f1; --ink:#15171c; --dim:#5d636e; --line:#dcd9d0; --card:#fff; --bull:#0f7b4f; --bear:#b3261e; --neu:#5d636e; --accent:#1d3b8f; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width:880px; margin:0 auto; padding:32px 18px 60px; }
+  h1 { font-size:32px; line-height:1.1; margin:0 0 6px; }
+  .sub { color:var(--dim); margin:0 0 22px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px; margin-bottom:18px; }
+  textarea { width:100%; font:inherit; font-size:16px; padding:10px 12px; border:1px solid var(--line); border-radius:8px; resize:vertical; }
+  .row { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-top:10px; }
+  button, select { font:inherit; padding:9px 14px; min-height:42px; border-radius:8px; border:1px solid var(--line); background:#fff; cursor:pointer; }
+  button.primary { background:var(--accent); color:#fff; border-color:var(--accent); font-weight:600; }
+  button:focus-visible, select:focus-visible, textarea:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  .pill { display:inline-block; padding:4px 12px; border-radius:999px; color:#fff; font-weight:700; text-transform:uppercase; letter-spacing:.02em; }
+  .bullish { background:var(--bull); } .bearish { background:var(--bear); } .neutral { background:var(--neu); }
+  .bars div { display:grid; grid-template-columns:80px 1fr 52px; gap:8px; align-items:center; font-size:14px; }
+  .bars i { height:8px; border-radius:4px; background:#e8e6df; display:block; overflow:hidden; }
+  .bars b { display:block; height:100%; background:var(--accent); }
+  ul.ev { padding-left:18px; margin:6px 0 0; font-size:14px; }
+  .muted { color:var(--dim); font-size:14px; }
+  #status { font-size:13px; color:var(--dim); margin-bottom:14px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>OwnAlpha</h1>
+  <p class="sub">A private AI analyst that runs on your own machine and learns from your desk's judgment.</p>
+  <div id="status">Checking the server…</div>
+
+  <section class="card">
+    <label for="headline"><b>Headline</b></label>
+    <textarea id="headline" rows="2">$NVDA beats on revenue and raises full-year guidance</textarea>
+    <div class="row">
+      <select id="mode" aria-label="Method"><option value="auto">auto</option></select>
+      <label><input type="checkbox" id="explain"> explain in plain English</label>
+      <button class="primary" id="go">Analyze</button>
+    </div>
+    <div id="result" class="row" style="display:block"></div>
+  </section>
+
+  <section class="card">
+    <label for="batch"><b>Morning brief</b> <span class="muted">(one headline per line)</span></label>
+    <textarea id="batch" rows="4">Oil slides 4% as OPEC+ agrees to lift output
+Apple to hold product event on September 9
+Regional bank shares tumble after surprise loss</textarea>
+    <div class="row"><button id="brief">Write brief</button></div>
+    <div id="briefOut" class="muted"></div>
+  </section>
+  <p class="muted">Not investment advice. Full API: <a href="/docs">/docs</a></p>
+</main>
+<script>
+{
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  const post = async (url, body) => { const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); const j = await r.json(); if (!r.ok) throw new Error(j.detail || r.statusText); return j; };
+
+  fetch('/health').then(r => r.json()).then(h => {
+    $('status').textContent = `Engine: ${h.engine} · adapter ${h.adapter_loaded ? 'loaded' : 'not loaded'} · archive ${h.archive_size} labeled headlines · ${h.status}`;
+    for (const m of h.available_modes) $('mode').append(new Option(m, m));
+  }).catch(() => { $('status').textContent = 'Server not reachable.'; });
+
+  $('go').addEventListener('click', async () => {
+    const out = $('result'); out.textContent = 'Thinking…';
+    try {
+      const r = await post('/analyze', { headline: $('headline').value, mode: $('mode').value, explain: $('explain').checked });
+      out.textContent = '';
+      const head = el('p'); head.append(el('span', 'pill ' + r.label, r.label), el('span', 'muted', `  ${Math.round(r.confidence * 100)}% confident · method: ${r.mode} · ${r.latency_ms} ms`));
+      out.append(head);
+      const bars = el('div', 'bars');
+      for (const [lab, p] of Object.entries(r.probabilities)) { const row = el('div'); const track = el('i'); const fill = el('b'); fill.style.width = (p * 100).toFixed(1) + '%'; track.append(fill); row.append(el('span', null, lab), track, el('span', null, (p * 100).toFixed(1) + '%')); bars.append(row); }
+      out.append(bars);
+      if (r.explanation) out.append(el('p', null, r.explanation));
+      if (r.evidence.length) { out.append(el('p', 'muted', 'Most similar headlines the desk already labeled:')); const ul = el('ul', 'ev'); for (const e of r.evidence.slice(0, 4)) ul.append(el('li', null, `${e.text}  →  ${e.label}`)); out.append(ul); }
+      const fb = el('div', 'row'); fb.append(el('span', 'muted', 'Analyst says:'));
+      for (const lab of ['bullish', 'bearish', 'neutral']) { const b = el('button', null, lab); b.addEventListener('click', async () => { const res = await post('/feedback', { headline: r.headline, expert_label: lab, prediction_id: r.prediction_id }); fb.textContent = `Saved. ${res.totals.expert_corrections} analyst labels collected for the next training round.`; }); fb.append(b); }
+      out.append(fb);
+    } catch (e) { out.textContent = 'Error: ' + e.message; }
+  });
+
+  $('brief').addEventListener('click', async () => {
+    const out = $('briefOut'); out.textContent = 'Writing…';
+    try {
+      const lines = $('batch').value.split('\n').map(s => s.trim()).filter(s => s.length > 2);
+      const r = await post('/brief', { headlines: lines, audience: 'non_technical' });
+      out.textContent = '';
+      out.append(el('p', null, r.brief));
+      const ul = el('ul', 'ev'); for (const it of r.items) ul.append(el('li', null, `[${it.label} ${Math.round(it.confidence * 100)}%] ${it.headline}`)); out.append(ul);
+    } catch (e) { out.textContent = 'Error: ' + e.message; }
+  });
+}
+</script>
+</body>
+</html>

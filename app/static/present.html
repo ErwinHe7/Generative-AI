@@ -1,0 +1,1518 @@
+<!DOCTYPE html>
+<!--
+  OwnAlpha: gesture-controlled 3D presentation
+  ============================================
+  The talk itself: 11 scenes, each drawn by ~16,000 particles that you steer with your hand.
+
+  How to open it
+    - Best: start the API (docker compose up --build) and open http://localhost:8000/present
+      Served this way the live demo scene calls the real model on this computer, the results
+      scene reads results/metrics.json through GET /metrics, and the camera is allowed.
+    - Without the server: run  python -m http.server 8001  in app/static and open
+      http://localhost:8001/present.html  (everything works except the live demo; drop
+      results/metrics.json onto the page to fill the results scene).
+
+  Gestures (webcam, processed on this computer by MediaPipe; nothing is uploaded)
+    move an open hand       particles part around your hand
+    (scene 5 pulls live headlines through GET /live; type a ticker or topic there)
+    swipe left / right      next / previous scene
+    pinch and drag          rotate the 3D view
+    spread fingers wide     burst the particles; relax or make a fist to bring them back
+    two hands apart         zoom in
+
+  Keys: -> / Space / PageDown next, <- / PageUp back, 1-9 and 0 jump to a scene,
+        N notes bar, P notes in a separate window, H hide the controls, C camera preview,
+        F full screen, E burst, R reset the view.
+  Needs internet the first time: Three.js and MediaPipe come from jsDelivr, the hand model (~8 MB)
+  from Google, the fonts from Google Fonts.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OwnAlpha: gesture presentation</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400..700&family=Inter:wght@400;600&family=JetBrains+Mono:wght@500;700&display=swap">
+<style>
+  :root {
+    --bg: #04060c; --ink: #EEF1F7; --dim: #AEB8C8; --faint: #7D889B; --amber: #FFB84D;
+    --ice: #8CBCFF; --bull: #5A9EFF; --bear: #FF8A3D; --neutral: #B8BECA;
+    --panel: rgba(12, 16, 26, .66); --line: rgba(255, 255, 255, .10);
+    --display: "Space Grotesk", system-ui, sans-serif; --text: Inter, system-ui, sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); overflow: hidden; font-family: var(--text); }
+  #scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  .chrome { transition: opacity .3s; }
+  body.clean .chrome { opacity: 0; pointer-events: none; }
+  .glass { background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+  button { font: inherit; color: var(--ink); background: rgba(255,255,255,.07); border: 1px solid var(--line);
+    border-radius: 10px; padding: 8px 16px; min-height: 40px; cursor: pointer; }
+  button:hover { background: rgba(255,255,255,.14); }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+  button.primary { background: var(--amber); color: #141009; border-color: transparent; font-weight: 700; }
+  button:disabled { opacity: .5; cursor: wait; }
+
+  /* left shade behind the text panel so words stay readable over particles */
+  #shade { position: fixed; inset: 0; pointer-events: none; opacity: 0; transition: opacity .6s;
+    background: linear-gradient(90deg, rgba(4,6,12,.92) 0%, rgba(4,6,12,.72) 34%, rgba(4,6,12,0) 52%); }
+  body.split #shade { opacity: 1; }
+
+  /* the text panel (split layout) */
+  #panel { position: fixed; left: 6vw; top: 50%; transform: translateY(-50%); width: 36vw; max-height: 86vh;
+    overflow: hidden; transition: opacity .35s, transform .35s; }
+  body:not(.split) #panel { opacity: 0; pointer-events: none; }
+  #panel.swap { opacity: 0; transform: translateY(calc(-50% + 14px)); }
+  .eyebrow { margin: 0 0 1.4vh; font: 600 clamp(13px, 1.0vw, 22px)/1.2 var(--display); letter-spacing: .14em;
+    text-transform: uppercase; color: var(--amber); }
+  #title { margin: 0 0 3vh; font: 700 clamp(30px, 3.1vw, 64px)/1.08 var(--display); letter-spacing: -.01em; }
+  #body { display: grid; gap: 1.8vh; }
+  #body p { margin: 0; font-size: clamp(16px, 1.32vw, 28px); line-height: 1.45; color: var(--dim); }
+  #body p b { color: var(--ink); font-weight: 600; }
+  #body p.small { font-size: clamp(13px, 0.95vw, 20px); color: var(--faint); }
+  #body p.mono { font: 500 clamp(16px, 1.45vw, 30px)/1.3 var(--mono); color: var(--ink);
+    background: rgba(255,255,255,.06); border: 1px solid var(--line); border-radius: 10px; padding: 1.2vh 1.2vw; }
+
+  /* live demo widget inside the panel */
+  #live { margin-top: 2.4vh; display: grid; gap: 1.6vh; }
+  #live[hidden] { display: none; }
+  #liveForm { display: flex; gap: 10px; }
+  #liveInput { flex: 1; min-width: 0; font: inherit; font-size: clamp(15px, 1.1vw, 22px); color: var(--ink);
+    background: rgba(0,0,0,.4); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; }
+  #liveMsg { margin: 0; font-size: clamp(14px, 1.0vw, 20px); color: var(--dim); }
+  #liveOut { display: grid; gap: 1.3vh; }
+  #liveOut[hidden] { display: none; }
+  .res-label { font: 700 clamp(26px, 2.4vw, 50px)/1 var(--display); text-transform: capitalize; }
+  .res-label[data-label="bullish"] { color: var(--bull); }
+  .res-label[data-label="bearish"] { color: var(--bear); }
+  .res-label[data-label="neutral"] { color: var(--neutral); }
+  .res-bars { display: grid; gap: 6px; }
+  .res-bar { display: grid; grid-template-columns: 6.5em 1fr 3.5em; align-items: center; gap: 10px;
+    font-size: clamp(13px, 0.95vw, 19px); color: var(--dim); }
+  .res-bar i { height: 8px; border-radius: 4px; background: rgba(255,255,255,.1); overflow: hidden; }
+  .res-bar b { display: block; height: 100%; background: var(--neutral); }
+  .res-bar[data-label="bullish"] b { background: var(--bull); }
+  .res-bar[data-label="bearish"] b { background: var(--bear); }
+  .res-bar em { font-style: normal; text-align: right; color: var(--ink); font-variant-numeric: tabular-nums; }
+  .res-reason { margin: 0; font-size: clamp(15px, 1.1vw, 22px); line-height: 1.4; color: var(--ink); }
+  .res-prec { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; font-size: clamp(12px, 0.85vw, 17px); color: var(--dim); }
+  .res-prec span { color: var(--ink); font-weight: 600; }
+  .res-meta, .res-fb { margin: 0; font-size: clamp(12px, 0.85vw, 17px); color: var(--faint); }
+  .res-fb { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .res-fb button { min-height: 32px; padding: 4px 12px; font-size: inherit; }
+  .res-claude { margin: 0; font-size: clamp(13px, 0.95vw, 19px); line-height: 1.4; color: var(--dim); border-left: 2px solid var(--amber); padding-left: 10px; }
+  .res-claude b { color: var(--ink); }
+
+  /* live feed panel */
+  #feed { margin-top: 1.6vh; display: grid; gap: 1.4vh; }
+  #feed[hidden] { display: none; }
+  #feedForm { display: flex; gap: 10px; }
+  #feedInput { flex: 1; min-width: 0; font: inherit; font-size: clamp(15px, 1.1vw, 22px); color: var(--ink);
+    background: rgba(0,0,0,.4); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; }
+  #feedMsg { margin: 0; font-size: clamp(13px, 0.95vw, 19px); color: var(--dim); }
+  #feedList { margin: 0; padding: 0; list-style: none; display: grid; gap: 1.1vh; }
+  #feedList li { display: grid; grid-template-columns: 5.6em 1fr; gap: 10px; align-items: start; cursor: pointer;
+    font-size: clamp(13px, 0.95vw, 19px); line-height: 1.35; color: var(--ink); }
+  #feedList li:hover .fh { text-decoration: underline; }
+  #feedList .fm { display: block; color: var(--faint); font-size: .85em; margin-top: 2px; }
+  .chip { display: inline-block; text-align: center; padding: 2px 0; border-radius: 999px; font-weight: 600; font-size: .85em;
+    border: 1px solid currentColor; text-transform: capitalize; }
+  .chip[data-label="bullish"] { color: var(--bull); }
+  .chip[data-label="bearish"] { color: var(--bear); }
+  .chip[data-label="neutral"] { color: var(--neutral); }
+
+  /* centred text for the cover */
+  #cover { position: fixed; left: 50%; bottom: 9vh; transform: translateX(-50%); width: min(1100px, 80vw);
+    text-align: center; transition: opacity .5s; }
+  body.split #cover { opacity: 0; pointer-events: none; }
+  #cover .sub { margin: 0 auto 2.4vh; max-width: 60ch; font-size: clamp(17px, 1.45vw, 30px); line-height: 1.4; color: var(--dim); }
+  #cover .team { margin: 0; font-size: clamp(14px, 1.05vw, 22px); color: var(--faint); }
+
+  /* labels pinned to points in the 3D scene */
+  #anchors { position: fixed; inset: 0; pointer-events: none; }
+  .anchor { position: absolute; left: 0; top: 0; white-space: nowrap; text-shadow: 0 1px 10px #000, 0 0 2px #000;
+    will-change: transform, opacity; }
+  .anchor b { display: block; font: 600 clamp(14px, 1.05vw, 22px)/1.2 var(--display); color: var(--ink); }
+  .anchor small { display: block; font-size: clamp(12px, 0.82vw, 17px); color: var(--dim); }
+  .anchor.hot b { color: var(--amber); }
+  .anchor.c { text-align: center; }
+  .anchor.r { text-align: left; }
+  .anchor.l { text-align: right; }
+
+  /* status chip, progress, help, camera, notes, toast */
+  #chip { position: fixed; top: 16px; left: 16px; padding: 7px 14px; border-radius: 999px; font-size: 13px; color: var(--dim); }
+  #chip i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; background: var(--faint); }
+  #chip.ok i { background: #5BE38E; box-shadow: 0 0 8px #5BE38E; }
+  #progress { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; }
+  #progress i { width: 7px; height: 7px; border-radius: 50%; background: rgba(255,255,255,.22); transition: background .3s, transform .3s; }
+  #progress i.on { background: var(--amber); transform: scale(1.4); }
+  #progress span { margin-left: 8px; font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; }
+  #help { position: fixed; left: 16px; bottom: 16px; padding: 12px 14px; font-size: 12px; color: var(--dim); line-height: 1.65; }
+  #help b { color: var(--ink); font-weight: 600; }
+  #cam { position: fixed; top: 16px; right: 16px; width: 220px; padding: 8px; }
+  #cam[hidden] { display: none; }
+  .camview { position: relative; aspect-ratio: 4/3; border-radius: 9px; overflow: hidden; background: #000; }
+  .camview video, .camview canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+  .camview video { opacity: .55; }
+  #gesture { margin: 7px 2px 1px; font-size: 12px; color: var(--dim); }
+  #notes { position: fixed; left: 50%; bottom: 46px; transform: translateX(-50%); width: min(1000px, 90vw); padding: 14px 18px;
+    font-size: 15px; line-height: 1.5; color: var(--dim); }
+  #notes[hidden] { display: none; }
+  #toast { position: fixed; top: 18px; left: 50%; transform: translate(-50%, -8px); padding: 8px 18px; border-radius: 999px;
+    opacity: 0; pointer-events: none; font-weight: 600; font-size: 14px; white-space: nowrap; transition: opacity .25s, transform .25s; z-index: 6; }
+  #toast.show { opacity: 1; transform: translate(-50%, 0); }
+  #intro { position: fixed; inset: 0; display: grid; place-items: center; z-index: 10; transition: opacity .4s;
+    background: radial-gradient(ellipse at center, rgba(4,6,12,.35), rgba(4,6,12,.9)); }
+  #intro.hide { opacity: 0; pointer-events: none; }
+  #intro .card { width: min(520px, calc(100vw - 32px)); padding: 28px; }
+  #intro h2 { margin: 0 0 10px; font: 700 30px/1.1 var(--display); }
+  #intro p { margin: 0 0 18px; color: var(--dim); font-size: 15px; line-height: 1.5; }
+  #intro .row { display: flex; gap: 10px; flex-wrap: wrap; }
+  #intro .note { margin: 16px 0 0; font-size: 12px; }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; } }
+</style>
+</head>
+<body class="split">
+<canvas id="scene" aria-label="3D particle scene for the current part of the talk"></canvas>
+<div id="shade"></div>
+<div id="anchors" aria-hidden="true"></div>
+
+<main id="panel" aria-live="polite">
+  <p class="eyebrow" id="eyebrow"></p>
+  <h1 id="title"></h1>
+  <div id="body"></div>
+  <div id="live" hidden>
+    <form id="liveForm" autocomplete="off">
+      <input id="liveInput" maxlength="500" aria-label="Headline to analyze"
+        placeholder="Type a headline, e.g. Oil slides 4% as OPEC+ agrees to lift output">
+      <button class="primary" id="liveBtn" type="submit">Analyze</button>
+    </form>
+    <p id="liveMsg"></p>
+    <div id="liveOut" hidden></div>
+  </div>
+  <div id="feed" hidden>
+    <form id="feedForm" autocomplete="off">
+      <input id="feedInput" maxlength="80" value="NVDA" aria-label="Ticker or topic"
+        placeholder="Ticker (NVDA, TSLA,AAPL) or topic (oil prices)">
+      <button class="primary" id="feedBtn" type="submit">Refresh</button>
+    </form>
+    <p id="feedMsg"></p>
+    <ul id="feedList"></ul>
+  </div>
+</main>
+
+<section id="cover">
+  <p class="eyebrow" id="coverEyebrow"></p>
+  <p class="sub" id="coverSub"></p>
+  <p class="team" id="coverTeam"></p>
+</section>
+
+<div id="chip" class="glass chrome" role="status"><i></i><span id="chipText">Checking for the OwnAlpha server…</span></div>
+<nav id="progress" class="chrome" aria-label="Scene progress"></nav>
+<div id="help" class="glass chrome">
+  <b>Hand</b> move = part particles · swipe ← → = next / back · pinch + drag = rotate · spread wide = burst<br>
+  <b>Keys</b> → ← · 1–9 · N notes · P notes window · H hide · C camera · F full screen
+</div>
+<div id="cam" class="glass chrome" hidden>
+  <div class="camview"><video id="video" playsinline muted></video><canvas id="overlay"></canvas></div>
+  <p id="gesture">No hand in view</p>
+</div>
+<div id="notes" class="glass" hidden></div>
+<div id="toast" class="glass" role="status" aria-live="polite"></div>
+
+<div id="intro">
+  <div class="card glass">
+    <h2>OwnAlpha</h2>
+    <p>A presentation you steer with your hand. Swipe to move between scenes, move your hand through the particles, pinch to turn the view. Arrow keys always work too.</p>
+    <div class="row">
+      <button id="camBtn" class="primary">Start with camera</button>
+      <button id="keysBtn">Keyboard and mouse only</button>
+    </div>
+    <p class="note" id="introNote">The camera image is analysed on this computer and never uploaded. The first start downloads about 8 MB for hand tracking.</p>
+  </div>
+</div>
+
+<script type="importmap">
+{ "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
+} }
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+// ============================================================
+// 0. Things to edit before recording
+// ============================================================
+const TEAM = '[Group member names]';
+const LINKS = 'Code: [GitHub link]  ·  Report: [report link]';
+// If you present without the server, paste the "modes" object of results/metrics.json here
+// (or just drag the file onto the page). Example: { "fine_tuned": { "macro_f1": 0.8, ... }, ... }
+const RESULTS_FALLBACK = null;
+
+const MP_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3';
+const HAND_MODEL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+
+// ============================================================
+// 1. Small helpers
+// ============================================================
+const $ = (id) => document.getElementById(id);
+const TAU = Math.PI * 2;
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const damp = (cur, target, speed, dt) => lerp(cur, target, 1 - Math.exp(-speed * dt));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function seeded(seed) {                       // mulberry32: the same seed always gives the same "random" numbers
+  return () => {
+    seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function el(tag, cls, text) {                 // build DOM with textContent only (no HTML injection)
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+// ============================================================
+// 2. Renderer, camera, bloom
+// ============================================================
+const N = 16000;                              // particles; lower it (e.g. 10000) on a slow laptop
+const canvas = $('scene');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x04060c);
+const camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.1, 300);
+camera.position.set(0, 0, 9);
+const world = new THREE.Group();              // everything that moves with the talk lives in here
+scene.add(world);
+
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.8, 0.45, 0.1);
+composer.addPass(bloom);
+composer.addPass(new OutputPass());
+
+// ============================================================
+// 3. The particles
+// ============================================================
+const pos = new Float32Array(N * 3), col = new Float32Array(N * 3);
+const size = new Float32Array(N), rnd = new Float32Array(N), spd = new Float32Array(N), dir = new Float32Array(N * 3);
+{
+  const R = seeded(7);
+  for (let i = 0; i < N; i++) {
+    rnd[i] = R(); size[i] = 0.55 + R() * 0.9; spd[i] = 2.2 + R() * 3.5;
+    const u = R() * 2 - 1, a = R() * TAU, s = Math.sqrt(1 - u * u);
+    dir[i * 3] = s * Math.cos(a); dir[i * 3 + 1] = u; dir[i * 3 + 2] = s * Math.sin(a);
+    for (let k = 0; k < 3; k++) pos[i * 3 + k] = dir[i * 3 + k] * 30;   // start far away and fly in
+  }
+}
+const geo = new THREE.BufferGeometry();
+geo.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
+geo.setAttribute('aColor', new THREE.BufferAttribute(col, 3).setUsage(THREE.DynamicDrawUsage));
+geo.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
+const mat = new THREE.ShaderMaterial({
+  uniforms: { uSize: { value: 3.0 }, uScale: { value: 1 } },
+  vertexShader: /* glsl */`
+    attribute vec3 aColor; attribute float aSize; uniform float uSize; uniform float uScale; varying vec3 vColor;
+    void main() {
+      vColor = aColor;
+      vec4 mv = modelViewMatrix * vec4(position, 1.0);
+      gl_PointSize = aSize * uSize * uScale * (10.0 / -mv.z);
+      gl_Position = projectionMatrix * mv;
+    }`,
+  fragmentShader: /* glsl */`
+    varying vec3 vColor;
+    void main() {
+      float d = length(gl_PointCoord - vec2(0.5));
+      if (d > 0.5) discard;
+      gl_FragColor = vec4(vColor, smoothstep(0.5, 0.0, d));
+    }`,
+  transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+});
+const points = new THREE.Points(geo, mat);
+points.frustumCulled = false;
+world.add(points);
+
+{ // faint background stars, outside the world group so they barely move
+  const R = seeded(3), n = 1600, sp = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    const u = R() * 2 - 1, a = R() * TAU, s = Math.sqrt(1 - u * u), r = 40 + R() * 60;
+    sp[i * 3] = s * Math.cos(a) * r; sp[i * 3 + 1] = u * r; sp[i * 3 + 2] = s * Math.sin(a) * r;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(sp, 3));
+  const stars = new THREE.Points(g, new THREE.PointsMaterial({ size: 0.2, color: 0x6f7891, transparent: true, opacity: 0.7, depthWrite: false }));
+  stars.name = 'stars';
+  scene.add(stars);
+}
+
+// a glowing ball that follows your hand
+const cursor = new THREE.Mesh(new THREE.SphereGeometry(0.16, 24, 16), new THREE.ShaderMaterial({
+  uniforms: { uA: { value: 0 } },
+  vertexShader: `varying vec3 vN; varying vec3 vV; void main(){ vec4 mv = modelViewMatrix*vec4(position,1.0);
+    vN = normalize(normalMatrix*normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix*mv; }`,
+  fragmentShader: `uniform float uA; varying vec3 vN; varying vec3 vV; void main(){
+    float f = pow(1.0 - abs(dot(vN, vV)), 2.0); gl_FragColor = vec4(vec3(1.0,0.78,0.45)*(0.4+1.6*f), (0.25+f)*uA); }`,
+  transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+}));
+scene.add(cursor);
+
+// ============================================================
+// 4. Shapes: every scene is a "formation" = a target position and colour for each particle
+// ============================================================
+const COL = {
+  amber: [1.0, 0.72, 0.32], hot: [1.0, 0.86, 0.58], ice: [0.55, 0.75, 1.0], grey: [0.55, 0.6, 0.72],
+  white: [0.9, 0.93, 1.0], bullish: [0.35, 0.62, 1.0], bearish: [1.0, 0.52, 0.22], neutral: [0.72, 0.75, 0.82],
+};
+const mix = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+
+// Generators: each returns a function (R) => [x, y, z] that picks one random point on the shape.
+const G = {
+  shell: (cx, cy, cz, r, th = 0.04) => (R) => {
+    const u = R() * 2 - 1, a = R() * TAU, s = Math.sqrt(1 - u * u), rr = r * (1 + (R() - 0.5) * th * 2);
+    return [cx + s * Math.cos(a) * rr, cy + u * rr, cz + s * Math.sin(a) * rr];
+  },
+  ball: (cx, cy, cz, r) => (R) => {
+    const u = R() * 2 - 1, a = R() * TAU, s = Math.sqrt(1 - u * u), rr = r * Math.cbrt(R());
+    return [cx + s * Math.cos(a) * rr, cy + u * rr, cz + s * Math.sin(a) * rr];
+  },
+  ring: (cx, cy, r0, r1, a0 = 0, a1 = TAU, zj = 0.06) => (R) => {   // a flat ring facing the viewer
+    const a = a0 + R() * (a1 - a0), rr = r0 + R() * (r1 - r0);
+    return [cx + Math.cos(a) * rr, cy + Math.sin(a) * rr, (R() - 0.5) * zj];
+  },
+  seg: (x0, y0, x1, y1, j = 0.04) => (R) => {
+    const s = R();
+    return [x0 + (x1 - x0) * s + (R() - 0.5) * j, y0 + (y1 - y0) * s + (R() - 0.5) * j, (R() - 0.5) * j];
+  },
+  rect: (cx, cy, w, h, j = 0.04) => (R) => {                         // outline of a rectangle
+    let s = R() * 2 * (w + h), x, y;
+    if (s < w) { x = s; y = 0; } else if ((s -= w) < h) { x = w; y = s; }
+    else if ((s -= h) < w) { x = w - s; y = h; } else { x = 0; y = h - (s - w); }
+    return [cx - w / 2 + x + (R() - 0.5) * j, cy - h / 2 + y + (R() - 0.5) * j, (R() - 0.5) * j];
+  },
+  fill: (cx, cy, w, h, zj = 0.06) => (R) => [cx + (R() - 0.5) * w, cy + (R() - 0.5) * h, (R() - 0.5) * zj],
+  dust: (w, h, d) => (R) => [(R() - 0.5) * w, (R() - 0.5) * h, (R() - 0.5) * d],
+  box: (w, h, d, dash = 0.24) => {                                   // dashed edges of a box
+    const X = w / 2, Y = h / 2, Z = d / 2, e = [];
+    for (const y of [-Y, Y]) for (const z of [-Z, Z]) e.push([[-X, y, z], [X, y, z]]);
+    for (const x of [-X, X]) for (const z of [-Z, Z]) e.push([[x, -Y, z], [x, Y, z]]);
+    for (const x of [-X, X]) for (const y of [-Y, Y]) e.push([[x, y, -Z], [x, y, Z]]);
+    const len = e.map(([a, b]) => Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]));
+    const tot = len.reduce((s, l) => s + l, 0);
+    return (R) => {
+      let r = R() * tot, k = 0;
+      while (r > len[k]) r -= len[k++];
+      let s = r;
+      if (Math.floor(s / dash) % 2 === 1) s = Math.min(len[k], s + dash);   // skip the gaps
+      const [a, b] = e[k], t = s / len[k];
+      return [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+    };
+  },
+  cloud: (balls) => {                                                // outer surface of overlapping spheres
+    const wsum = balls.reduce((s, b) => s + b[3] * b[3], 0);
+    return (R) => {
+      for (let tries = 0; tries < 25; tries++) {
+        let r = R() * wsum, k = 0;
+        while (r > balls[k][3] ** 2) r -= balls[k++][3] ** 2;
+        const [cx, cy, cz, br] = balls[k];
+        const p = G.shell(cx, cy, cz, br, 0.03)(R);
+        if (!balls.some((b, j) => j !== k && Math.hypot(p[0] - b[0], p[1] - b[1], p[2] - b[2]) < b[3] * 0.97)) return p;
+      }
+      return G.shell(...balls[0].slice(0, 3), balls[0][3])(R);
+    };
+  },
+  any: (list) => {                                                   // pick one of several generators by weight
+    const tot = list.reduce((s, [, w]) => s + w, 0);
+    return (R) => { let r = R() * tot, k = 0; while (r > list[k][1]) r -= list[k++][1]; return list[k][0](R); };
+  },
+  at: (gen, ox, oy, oz = 0) => (R) => { const v = gen(R); return [v[0] + ox, v[1] + oy, v[2] + oz]; },
+};
+
+// Text as particles: draw the words on a hidden canvas, then put particles on the lit pixels.
+function textGen(str, { width = 6, weight = 700, family = '"Space Grotesk", system-ui, sans-serif', depth = width * 0.04 } = {}) {
+  const cv = document.createElement('canvas');
+  cv.width = 1600; cv.height = 380;
+  const g = cv.getContext('2d', { willReadFrequently: true });
+  let fs = 240;
+  g.font = `${weight} ${fs}px ${family}`;
+  const w = g.measureText(str).width;
+  if (w > 1500) { fs = Math.floor(fs * 1500 / w); g.font = `${weight} ${fs}px ${family}`; }
+  g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(str, 800, 195);
+  const data = g.getImageData(0, 0, 1600, 380).data, idx = [];
+  let x0 = 1e9, x1 = -1, y0 = 1e9, y1 = -1;
+  for (let y = 0; y < 380; y++) for (let x = 0; x < 1600; x++) {
+    if (data[(y * 1600 + x) * 4 + 3] > 140) {
+      idx.push(y * 1600 + x);
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+    }
+  }
+  if (!idx.length) return G.dust(width, 1, 0.2);
+  const sc = width / (x1 - x0 + 1), cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+  const gen = (R) => {
+    const k = idx[Math.floor(R() * idx.length)], px = k % 1600, py = Math.floor(k / 1600);
+    return [(px + R() - cx) * sc, (cy - py - R()) * sc, (R() - 0.5) * depth];
+  };
+  gen.height = (y1 - y0 + 1) * sc;
+  return gen;
+}
+
+// Build a formation from parts. Each part: { w (share of particles), gen, col, k:[lo,hi] brightness }
+// or a moving part: { w, flow: { path(u, out), speed, jitter, quant }, col, k }.
+function makeForm(parts, extra = {}) {
+  const p = new Float32Array(N * 3), c = new Float32Array(N * 3), dyn = [];
+  const R = seeded(extra.seed || 1), tmp = [0, 0, 0];
+  const total = parts.reduce((s, q) => s + q.w, 0);
+  let i = 0;
+  parts.forEach((q, qi) => {
+    const n = qi === parts.length - 1 ? N - i : Math.min(N - i, Math.round(N * q.w / total));
+    const start = i;
+    let d = null;
+    if (q.flow) {
+      d = { start, n, path: q.flow.path, speed: q.flow.speed, u0: new Float32Array(n), off: new Float32Array(n * 3) };
+      dyn.push(d);
+    }
+    for (let j = 0; j < n; j++, i++) {
+      let v;
+      if (d) {
+        const jt = q.flow.jitter ?? 0.1;
+        d.u0[j] = q.flow.quant ? Math.floor(R() * q.flow.quant) / q.flow.quant + (R() - 0.5) * 0.02 : R();
+        for (let a = 0; a < 3; a++) d.off[j * 3 + a] = (R() - 0.5) * jt;
+        q.flow.path(d.u0[j], tmp);
+        v = [tmp[0] + d.off[j * 3], tmp[1] + d.off[j * 3 + 1], tmp[2] + d.off[j * 3 + 2]];
+      } else v = q.gen(R);
+      p[i * 3] = v[0]; p[i * 3 + 1] = v[1]; p[i * 3 + 2] = v[2];
+      const base = typeof q.col === 'function' ? q.col(v, R) : (q.col || COL.ice);
+      const kk = q.k ? q.k[0] + R() * (q.k[1] - q.k[0]) : 0.16 + R() * 0.18;
+      c[i * 3] = base[0] * kk; c[i * 3 + 1] = base[1] * kk; c[i * 3 + 2] = base[2] * kk;
+    }
+  });
+  return { p, c, dyn, anchors: extra.anchors || [], spin: extra.spin || 0, tilt: extra.tilt || 0, bloom: extra.bloom ?? 0.8 };
+}
+const dust = (w = 0.6) => ({ w, gen: G.dust(15, 9, 6), col: COL.grey, k: [0.04, 0.1] });
+const A = (x, y, title, sub, align = 'c', hot = false, above = false) => ({ x, y, z: 0, title, sub, align, hot, above });
+
+// ============================================================
+// 5. The talk: scenes, their words, their particle shapes and speaker notes
+// ============================================================
+const METHODS = [
+  ['knn_baseline', 'Look it up', 'kNN vote of past headlines'],
+  ['zero_shot', 'Ask cold', 'zero-shot prompt'],
+  ['few_shot_rag', 'Ask with examples', 'few-shot + retrieval (RAG)'],
+  ['fine_tuned', 'Trained on our desk', 'LoRA fine-tuning'],
+];
+const live = { status: 'idle', result: null, health: null };
+let RESULTS = RESULTS_FALLBACK ? { modes: RESULTS_FALLBACK, source: 'embedded' } : null;
+
+function laptop(cx, cy, w, h) {               // screen outline + faint screen + base, as one generator list
+  const by = cy - h / 2 - 0.1, bw = w * 1.18;
+  return [
+    [G.rect(cx, cy, w, h, 0.05), 2.2],
+    [G.fill(cx, cy, w * 0.96, h * 0.94, 0.04), 1.4],
+    [G.seg(cx - w / 2, by, cx + w / 2, by), 0.8],
+    [G.seg(cx - bw / 2, by - 0.32, cx + bw / 2, by - 0.32), 0.9],
+    [G.seg(cx - w / 2, by, cx - bw / 2, by - 0.32), 0.25],
+    [G.seg(cx + w / 2, by, cx + bw / 2, by - 0.32), 0.25],
+  ];
+}
+
+const SCENES = [
+  {
+    id: 'cover', layout: 'center',
+    stages: [{ eyebrow: 'Generative AI · Final project · December 2026', title: 'OwnAlpha',
+      build() {
+        const t = textGen('OwnAlpha', { width: 9.2 });
+        return makeForm([
+          { w: 10, gen: G.at(t, 0, 0.9), col: (v) => mix(COL.amber, COL.ice, clamp(v[0] / 9.2 + 0.5, 0, 1)), k: [0.2, 0.38] },
+          { w: 1.6, gen: (R) => { const a = R() * TAU, j = (R() - 0.5) * 0.12; return [Math.cos(a) * 5.3 + j, 0.75 - Math.sin(a) * 0.55 + j, Math.sin(a) * 2.4]; }, col: COL.amber, k: [0.05, 0.14] },
+          dust(1),
+        ], { bloom: 0.95 });
+      } }],
+    notes: 'Hi, we are [names]. [Spread your fingers to burst the particles, then relax your hand.] Our project is OwnAlpha: an AI analyst that a trading desk can own instead of rent. The whole presentation runs on the same idea: everything you see is drawn on this laptop and steered by my hand. In the next few minutes: the problem, what we built, how well it works, and how anyone can run it.',
+  },
+  {
+    id: 'problem', layout: 'split',
+    stages: [{ eyebrow: 'The problem', title: 'Every headline needs a fast read, and the data can’t leave',
+      body: [
+        'Renting AI means sending your headlines out.',
+        { small: 'AIMA survey of 100+ fund managers (about US$998 bn in assets), November 2026, via ibl.ai.' },
+      ],
+      build() {
+        const big = textGen('51%', { width: 4.4 }), small = textGen('8%', { width: 2.0 });
+        return makeForm([
+          { w: 8, gen: G.at(big, -1.3, 0.35), col: COL.amber, k: [0.2, 0.36] },
+          { w: 1.9, gen: G.at(small, 2.75, -0.2), col: COL.grey, k: [0.2, 0.36] },
+          dust(1.2),
+        ], { anchors: [A(-1.3, -1.15, 'named data leakage', 'as a barrier to wider AI use', 'c', true), A(2.75, -1.15, 'named cost', 'money is not the problem')] });
+      } }],
+    notes: 'Picture a trading desk. Hundreds of headlines a day, and someone has to decide quickly which ones matter and which way they point. AI can help with that first read, but most teams rent it: they send their text to an outside company. In a November 2026 survey of more than 100 fund managers by the industry group AIMA, 51 percent said data leakage holds back their use of generative AI. Only 8 percent said cost. And a rented model never learns how your particular desk reads the news.',
+  },
+  {
+    id: 'idea', layout: 'split',
+    stages: [
+      { eyebrow: 'The idea', title: 'Renting AI: your data goes out',
+        body: ['Your headlines leave the building. The model never learns your desk.'],
+        build() {
+          const cl = [[-1.0, 1.45, 0, 0.7], [-0.1, 1.85, 0, 0.92], [0.95, 1.55, 0, 0.82], [0.05, 1.25, 0.25, 0.8], [1.75, 1.3, 0, 0.55], [-1.75, 1.25, 0, 0.5]];
+          const path = (u, o) => { o[0] = Math.sin(u * TAU * 1.5) * 0.25 * (1 - u); o[1] = lerp(-1.25, 0.75, u); o[2] = 0; };
+          return makeForm([
+            { w: 6, gen: G.cloud(cl), col: COL.grey, k: [0.14, 0.3] },
+            { w: 1.6, gen: G.any(laptop(0, -1.9, 1.7, 1.05)), col: COL.amber, k: [0.12, 0.26] },
+            { w: 2.2, flow: { path, speed: 0.33, jitter: 0.16 }, col: COL.white, k: [0.18, 0.34] },
+            dust(0.8),
+          ], { anchors: [A(0, 2.9, 'Their servers', 'someone else’s computer', 'c', false, true), A(0, -3.05, 'Your desk', ''), A(0.55, -0.3, 'your headlines', 'and your judgment', 'r')] });
+        } },
+      { eyebrow: 'The idea', title: 'Owning AI: the model comes to you',
+        body: [
+          'A small open model, on your own computer, trained on your desk’s calls.',
+          { small: 'Bridgewater × Thinking Machines Lab: a tuned open model beat the frontier models they tried, at about 1/14 of the cost (their own test). Y Combinator, Winter 2027: “Own Your Intelligence”.' },
+        ],
+        build() {
+          return makeForm([
+            { w: 6, gen: G.any(laptop(0, 0.15, 4.6, 2.9)), col: COL.ice, k: [0.1, 0.24] },
+            { w: 2.4, gen: G.ball(0, 0.15, 0, 0.55), col: COL.amber, k: [0.28, 0.46] },
+            { w: 1.2, gen: G.ring(0, 0.15, 0.82, 0.88), col: COL.hot, k: [0.16, 0.3] },
+            dust(0.8),
+          ], { anchors: [A(0, -0.62, 'Your model', 'open weights + your adapter', 'c', true), A(0, -2.05, 'Your computer', 'no data leaves')] });
+        } },
+    ],
+    notes: 'So our idea: own the model instead of renting it. [Swipe once: the cloud collapses into the laptop.] A small, free, open model runs on your own computer, learns the calls your desk has already made, and keeps learning from your analysts. This is not just a classroom idea. Bridgewater worked with Thinking Machines Lab and reported that an open model tuned on its own examples beat the big commercial models on its internal finance test, at roughly one fourteenth of the cost. Those are their own numbers. And Y Combinator’s latest request for startups, Own Your Intelligence, asks for exactly this.',
+  },
+  {
+    id: 'what', layout: 'split',
+    stages: [
+      { eyebrow: 'What it does', title: 'One headline in, a checkable answer out',
+        body: ['Every answer shows its evidence.'],
+        build() {
+          const words = [], R = seeded(41);
+          for (let x = -4.6; x < -2.3;) { const w = 0.25 + R() * 0.5; words.push([G.fill(x + w / 2, 0, w, 0.18, 0.05), w]); x += w + 0.12; }
+          const outs = [1.8, 0.6, -0.6, -1.8], X = 1.9;
+          const flows = outs.map((y) => ({ w: 0.9, flow: { path: (u, o) => {
+            const a = 1 - u; o[0] = a * a * -2.1 + 2 * a * u * 0 + u * u * (X - 0.45); o[1] = 2 * a * u * 0 + u * u * y; o[2] = 0;
+          }, speed: 0.22, jitter: 0.1 }, col: COL.white, k: [0.1, 0.22] }));
+          return makeForm([
+            { w: 2, gen: G.any(words), col: COL.white, k: [0.16, 0.3] },
+            ...flows,
+            { w: 1.4, gen: G.ball(X, 1.8, 0, 0.32), col: COL.amber, k: [0.24, 0.4] },
+            { w: 0.9, gen: G.ring(X, 0.6, 0.26, 0.34, Math.PI / 2 - TAU * 0.8, Math.PI / 2), col: COL.ice, k: [0.24, 0.4] },
+            { w: 0.3, gen: G.ring(X, 0.6, 0.26, 0.34, Math.PI / 2, Math.PI / 2 + TAU * 0.2), col: COL.grey, k: [0.06, 0.12] },
+            { w: 1, gen: G.any([[G.ball(X - 0.3, -0.6, 0, 0.11), 1], [G.ball(X, -0.6, 0, 0.11), 1], [G.ball(X + 0.3, -0.6, 0, 0.11), 1]]), col: COL.ice, k: [0.2, 0.36] },
+            { w: 0.9, gen: G.any([[G.seg(X - 0.45, -1.72, X + 0.45, -1.72), 1], [G.seg(X - 0.45, -1.88, X + 0.2, -1.88), 0.7]]), col: COL.white, k: [0.2, 0.34] },
+            dust(0.7),
+          ], { anchors: [A(-3.45, 0.5, 'a headline', '', 'c'),
+            A(X + 0.75, 1.8, 'Label', 'bullish · bearish · neutral', 'r', true), A(X + 0.75, 0.6, 'Confidence', 'a probability per label', 'r'),
+            A(X + 0.75, -0.6, 'Precedents', 'similar past calls', 'r'), A(X + 0.75, -1.8, 'Reason', 'one plain sentence', 'r')] });
+        } },
+      { eyebrow: 'Live demo', title: 'Ask the model running on this computer', body: [], live: true,
+        build() { return buildLive(); } },
+    ],
+    notes: 'Here is what you get. You paste in a headline and OwnAlpha gives back four things: a label, bullish, bearish or neutral; how confident it is; the past headlines from your own archive that look most like this one, so you can see what the call is based on; and, if you ask, one plain-English sentence explaining why. [Swipe to the live demo. Type a headline and press Enter.] This answer is coming from the model running inside a container on this laptop, not from the internet. [If it gets one wrong, click the analyst’s label: that correction is saved for the next round of training.] [If the model is unsure, click Ask Claude: only that one public headline goes to a large rented model, as a second opinion. The owned model handles everything for free; Claude only double-checks the hard ones.]',
+  },
+  {
+    id: 'now', layout: 'split',
+    stages: [{ eyebrow: 'Live', title: 'What the news says right now', body: [], feed: true,
+      build() { return buildFeed(); } }],
+    notes: 'Now with real, current news. OwnAlpha pulls the newest public headlines for a ticker, here Nvidia, from Yahoo Finance and Google News, and the model on this laptop labels every one of them. Only the ticker goes out; the headlines come in. Each dot is one real headline: bearish on the left, neutral in the middle, bullish on the right, and bigger means more confident. [Type another ticker, for example TSLA, or a topic like oil prices, and press Enter.] [Click a headline to send it to the single-headline view with its reason and precedents.] Every headline is also saved, so an analyst can correct the ones the model was least sure about.',
+  },
+  {
+    id: 'how', layout: 'split',
+    stages: [{ eyebrow: 'How it works', title: 'Four steps, all on your own machine',
+      body: [
+        'Qwen2.5 · 0.5 B parameters · an ordinary CPU.',
+        { small: 'Trained separately on a free Google Colab GPU.' },
+      ],
+      build() {
+        const xs = [-2.7, -0.9, 0.9, 2.7];
+        const path = (u, o) => { o[0] = -3.5 + u * 7.0; o[1] = 0.1 + Math.sin(u * TAU * 3) * 0.08; o[2] = 0; };
+        return makeForm([
+          { w: 4, gen: G.box(7.6, 3.4, 1.0), col: COL.grey, k: [0.12, 0.26] },
+          { w: 1.6, gen: G.shell(xs[0], 0.1, 0, 0.4), col: COL.ice, k: [0.16, 0.3] },
+          { w: 1.6, gen: G.shell(xs[1], 0.1, 0, 0.4), col: COL.ice, k: [0.16, 0.3] },
+          { w: 2.2, gen: G.ball(xs[2], 0.1, 0, 0.5), col: COL.amber, k: [0.24, 0.42] },
+          { w: 1.6, gen: G.shell(xs[3], 0.1, 0, 0.4), col: COL.ice, k: [0.16, 0.3] },
+          { w: 3, flow: { path, speed: 0.12, jitter: 0.14 }, col: (v) => mix(COL.white, COL.amber, clamp((v[0] + 3.5) / 7.0, 0, 1)), k: [0.12, 0.26] },
+          dust(0.5),
+        ], { anchors: [
+          A(xs[0], -0.75, '1 · Read', 'a headline arrives'), A(xs[1], -0.75, '2 · Recall', 'similar past calls'),
+          A(xs[2], -0.85, '3 · Judge', 'Qwen2.5 · 0.5 B', 'c', true), A(xs[3], -0.75, '4 · Answer + log', 'saved for review'),
+          A(0, 1.85, 'Your computer', 'one container · no GPU · only public headlines come in', 'c', false, true),
+        ] });
+      } }],
+    notes: 'Under the hood there are four steps, and all of them run on your own computer. One, a headline comes in. Two, OwnAlpha searches the desk’s archive for the most similar headlines it has already judged. Three, a small open model, Qwen 2.5 with half a billion parameters, weighs the three possible labels. We read its probabilities directly instead of letting it write free text, so it always answers with exactly one label and a confidence. Four, it returns the answer and saves it so an analyst can review it. [Move your hand through the box: the particles part around it.] Training is separate; we used a free Google Colab GPU.',
+  },
+  {
+    id: 'ladder', layout: 'split',
+    stages: [{ eyebrow: 'What we compared', title: 'Four ways to answer, from off-the-shelf to owned',
+      body: ['Same model, same unseen headlines. Only the desk’s own knowledge changes.'],
+      build() {
+        const xs = [-3.45, -1.15, 1.15, 3.45], y = 0.25, R = seeded(5), dots = [];
+        for (let k = 0; k < 15; k++) { const a = R() * TAU, r = 0.15 + R() * 0.6; dots.push([G.ball(xs[0] + Math.cos(a) * r, y + Math.sin(a) * r, 0, 0.08), 1]); }
+        const orbit = (u, o) => { const a = u * TAU; o[0] = xs[2] + Math.cos(a) * 0.85; o[1] = y + Math.sin(a) * 0.3; o[2] = Math.sin(a) * 0.6; };
+        return makeForm([
+          { w: 2, gen: G.any(dots), col: COL.grey, k: [0.2, 0.36] },
+          { w: 2.5, gen: G.shell(xs[1], y, 0, 0.7), col: COL.ice, k: [0.1, 0.22] },
+          { w: 1.8, gen: G.shell(xs[2], y, 0, 0.55), col: COL.ice, k: [0.12, 0.24] },
+          { w: 1.1, flow: { path: orbit, speed: 0.07, jitter: 0.14, quant: 6 }, col: COL.amber, k: [0.2, 0.34] },
+          { w: 2.2, gen: G.shell(xs[3], y, 0, 0.72), col: COL.ice, k: [0.12, 0.24] },
+          { w: 1.6, gen: G.ball(xs[3], y, 0, 0.38), col: COL.amber, k: [0.3, 0.5] },
+          { w: 0.8, gen: G.ring(xs[3], y, 0.95, 1.02), col: COL.hot, k: [0.16, 0.3] },
+          dust(0.6),
+        ], { anchors: METHODS.map(([, name, sub], k) => A(xs[k], y - 1.35, name, sub, 'c', k === 3)) });
+      } }],
+    notes: 'To show what owning a model actually adds, we compared four ways of answering. The first uses no AI model at all: the 15 most similar past headlines vote. The second asks the open model cold, with just instructions. The third first shows the model the six most similar past calls, which is called retrieval-augmented prompting. The fourth is the owned version: we fine-tune the model on the desk’s own labels with a technique called LoRA, which changes only about 2 percent of its settings and saves them as a small file the desk keeps.',
+  },
+  {
+    id: 'results', layout: 'split',
+    stages: [{ eyebrow: 'Results', title: 'How often each method gets the call right',
+      body: [
+        'Macro-F1 on unseen headlines: 0 is useless, 1 is perfect.',
+        { id: 'resultsNote', small: '' },
+      ],
+      build() { return buildResults(); } }],
+    notes: 'Here is how the four methods scored on headlines none of them had seen. The score is macro-F1: it checks each of the three labels separately and averages them, so getting the rarer bullish and bearish headlines right counts as much as the common neutral ones. [Point at the bars and say the winner and the gap, for example: the trained model scored __ against __ for asking cold.] [Mention the speed shown next to each bar: milliseconds per headline on this computer.] [If the Claude bar is there: that is a large rented model scored on a sample of the same test headlines. Compare it with our small owned model on that same sample, and remind people ours is free, private and runs on a laptop.]',
+  },
+  {
+    id: 'loop', layout: 'split',
+    stages: [{ eyebrow: 'The ownership loop', title: 'Every correction teaches the next version',
+      body: [
+        'A rented model can’t learn how this desk reads the news.',
+        { id: 'loopStat', small: '' },
+      ],
+      build() {
+        const r = 2.35, ang = [0, 1, 2, 3, 4].map((k) => Math.PI / 2 - k * TAU / 5);
+        const pts = ang.map((a) => [Math.cos(a) * r, Math.sin(a) * r]);
+        const path = (u, o) => { const a = Math.PI / 2 - u * TAU; o[0] = Math.cos(a) * r; o[1] = Math.sin(a) * r; o[2] = 0; };
+        const names = [['Log', 'every answer, on your machine'], ['Flag', 'least sure first'], ['Correct', 'one click'], ['Retrain', 'corrections become training'], ['Check', 'ships only if the score holds']];
+        const anchors = pts.map(([x, y], k) => {
+          const ax = x * 1.38, ay = y * 1.38, al = Math.abs(x) < 0.4 ? 'c' : (x > 0 ? 'r' : 'l');
+          return A(ax, k === 0 ? ay + 0.1 : ay, `${k + 1} · ${names[k][0]}`, names[k][1], al, k === 4);
+        });
+        anchors[0].above = true;
+        return makeForm([
+          { w: 6, flow: { path, speed: 0.06, jitter: 0.2 }, col: COL.ice, k: [0.1, 0.22] },
+          ...pts.slice(0, 4).map(([x, y]) => ({ w: 1.2, gen: G.shell(x, y, 0, 0.3), col: COL.ice, k: [0.2, 0.34] })),
+          { w: 1.6, gen: G.ball(pts[4][0], pts[4][1], 0, 0.36), col: COL.amber, k: [0.28, 0.46] },
+          dust(0.5),
+        ], { anchors });
+      } }],
+    notes: 'This is the part that makes it yours. Every answer is saved locally. The answers the model is least sure about go to the top of a review queue, because that is where an analyst’s minute is worth most. The analyst fixes a label with one click. Those corrections become the next round of training data, and we train a new version. Then a safety check: the new version replaces the old one only if its score on the test set does not drop. A rented model can’t do this.',
+  },
+  {
+    id: 'run', layout: 'split',
+    stages: [{ eyebrow: 'Running it', title: 'One command on any laptop',
+      body: [
+        { mono: 'docker compose up --build' },
+        'Then open localhost:8000. No API keys, no accounts.',
+      ],
+      build() {
+        return makeForm([
+          { w: 5, gen: G.box(3.2, 3.2, 3.2, 0.2), col: COL.ice, k: [0.14, 0.28] },
+          { w: 2.4, gen: G.ball(0, 0, 0, 0.62), col: COL.amber, k: [0.26, 0.44] },
+          { w: 1.4, gen: (R) => { const a = R() * TAU, rr = 0.95 + R() * 0.1; return [Math.cos(a) * rr, (R() - 0.5) * 0.05, Math.sin(a) * rr]; }, col: COL.hot, k: [0.14, 0.28] },
+          { w: 1.4, gen: G.any([[G.fill(-1.6, 0, 0.04, 3.2, 3.2), 1], [G.fill(1.6, 0, 0.04, 3.2, 3.2), 1]]), col: COL.ice, k: [0.03, 0.07] },
+          dust(0.6),
+        ], { spin: 0.35, tilt: 0.32, anchors: [A(0, -2.95, 'One container', 'model + code + trained adapter')] });
+      } }],
+    notes: 'Running it takes one command. In the project folder, type docker compose up. Docker packs the model, the code and the trained adapter into one container. Then open localhost:8000 for the demo page, or slash docs to try every API endpoint. After the first build it works fully offline: no API keys, no accounts, nothing sent to the internet. The first build downloads about 2 gigabytes, and Docker needs at least 4 gigabytes of memory.',
+  },
+  {
+    id: 'limits', layout: 'split',
+    stages: [{ eyebrow: 'Limits and responsible use', title: 'What OwnAlpha is not',
+      body: [
+        { b: 'Not a forecast.', t: ' Tone, not price. Not investment advice.' },
+        { b: 'Noisy labels.', t: ' Public finance tweets.' },
+        { b: 'A small model.', t: ' Privacy and speed over accuracy.' },
+        { b: 'Words, not meaning.', t: ' New phrasing finds weaker matches.' },
+      ],
+      build() {
+        const parts = [], q = [[-1, 1], [1, 1], [-1, -1], [1, -1]];
+        q.forEach(([sx, sy], k) => {
+          const shell = G.shell(0, 0, 0, 1.45, 0.08);
+          parts.push({ w: 2.2, gen: (R) => {
+            for (let t = 0; t < 30; t++) { const v = shell(R); if (Math.sign(v[0]) === sx && Math.sign(v[1]) === sy) return [v[0] + sx * 0.5, v[1] + sy * 0.4, v[2]]; }
+            return [sx * 1.2, sy * 1.0, 0];
+          }, col: k === 0 ? mix(COL.grey, COL.bearish, 0.5) : COL.grey, k: [0.12, 0.26] });
+        });
+        parts.push(dust(1.2));
+        return makeForm(parts, { anchors: [
+          A(-2.3, 1.6, 'Not a forecast', '', 'l'), A(2.3, 1.6, 'Noisy labels', '', 'r'),
+          A(-2.3, -1.6, 'Small model', '', 'l'), A(2.3, -1.6, 'Words, not meaning', '', 'r')] });
+      } }],
+    notes: 'We want to be clear about the limits. A label describes the tone of a headline, not what the price did next, so this is not a forecast and not investment advice; the app says so. For this project our stand-in for a desk’s archive is a public dataset of English finance tweets whose labels were never documented, so some are wrong. The model is small on purpose: that buys privacy and speed but costs accuracy. And the precedent search matches words, not meaning. Next steps: label against real price moves, a meaning-based search, and larger open models.',
+  },
+  {
+    id: 'takeaways', layout: 'split',
+    stages: [{ eyebrow: 'Takeaways', title: 'An AI analyst you own, not rent',
+      body: [
+        { b: 'Private.', t: ' Your data and your calls stay on the computer.' },
+        { b: 'Measured.', t: ' Off-the-shelf against owned, on the same test.' },
+        { b: 'Improving.', t: ' Every correction trains the next version.' },
+        { small: LINKS },
+      ],
+      build() {
+        return makeForm([
+          { w: 5, gen: G.shell(0, 0, 0, 1.05, 0.05), col: COL.amber, k: [0.14, 0.3] },
+          { w: 7, gen: (R) => { let rad; do { rad = 1.6 + Math.pow(R(), 0.8) * 1.0; } while (rad > 2.15 && rad < 2.23); const a = R() * TAU;
+            return [Math.cos(a) * rad, (R() - 0.5) * 0.04, Math.sin(a) * rad]; }, col: (v) => mix(COL.hot, COL.ice, clamp((Math.hypot(v[0], v[2]) - 1.6), 0, 1)), k: [0.12, 0.3] },
+          dust(0.6),
+        ], { spin: 0.25, tilt: 0.42, bloom: 0.95 });
+      } }],
+    notes: 'To wrap up, three things. Privacy doesn’t need the cloud: the whole analyst runs on an ordinary computer and no headline leaves it. We didn’t just claim that owning a model helps, we measured it, comparing off-the-shelf methods with the version tuned on the desk’s own calls on the same unseen headlines. And it gets better with use: every correction feeds the next version, which ships only if it scores at least as well. The code and the report are linked on screen. [Spread your hand one last time.] Thank you!',
+  },
+];
+
+// Live demo formation: depends on the state of the last request
+function buildLive() {
+  const st = live.status;
+  if (st === 'done' && live.result) {
+    const r = live.result, lab = r.label, conf = clamp(r.confidence, 0, 1);
+    const word = textGen(lab.toUpperCase(), { width: 5.6 });
+    const parts = [
+      { w: 8, gen: G.at(word, 0, 1.0), col: COL[lab] || COL.white, k: [0.22, 0.4] },
+      { w: Math.max(0.3, 2.2 * conf), gen: G.fill(-2.8 + 2.8 * conf, -0.5, 5.6 * conf, 0.16), col: COL[lab] || COL.white, k: [0.26, 0.42] },
+      { w: 0.9, gen: G.rect(0, -0.5, 5.7, 0.3, 0.03), col: COL.grey, k: [0.06, 0.14] },
+    ];
+    const ev = (r.evidence || []).slice(0, 3), anchors = [A(3.05, -0.5, `${Math.round(conf * 100)}% confident`, r.mode.replace(/_/g, ' '), 'r', true)];
+    ev.forEach((e, k) => {
+      const x = (k - (ev.length - 1) / 2) * 2.1;
+      parts.push({ w: 0.7, gen: G.ball(x, -1.75, 0, 0.16), col: COL[e.label] || COL.grey, k: [0.24, 0.4] });
+      anchors.push(A(x, -2.15, `past call: ${e.label}`, `similarity ${Number(e.similarity).toFixed(2)}`));
+    });
+    parts.push(dust(0.6));
+    return makeForm(parts, { anchors, seed: 9 });
+  }
+  const busy = st === 'loading';
+  return makeForm([
+    { w: 6, gen: G.shell(0, 0.2, 0, 1.35, 0.06), col: busy ? COL.amber : COL.ice, k: busy ? [0.16, 0.32] : [0.08, 0.2] },
+    { w: 3, gen: (R) => { const a = R() * TAU, rr = 1.9 + R() * 0.5; return [Math.cos(a) * rr, 0.2 + (R() - 0.5) * 0.05, Math.sin(a) * rr]; }, col: COL.amber, k: [0.1, 0.24] },
+    dust(0.8),
+  ], { spin: busy ? 2.4 : 0.3, tilt: 0.35, anchors: [] });
+}
+
+// Live feed formation: one glowing orb per real headline, in three columns (bearish · neutral · bullish)
+const feed = { status: 'idle', data: null, query: 'NVDA', at: 0 };
+const FEED_COLS = { bearish: -2.7, neutral: 0, bullish: 2.7 };
+function buildFeed() {
+  const d = feed.data;
+  if (feed.status !== 'loading' && d && d.items && d.items.length) {
+    const parts = [], counters = { bearish: 0, neutral: 0, bullish: 0 }, counts = d.mood || {};
+    for (const it of d.items) {
+      const lab = FEED_COLS[it.label] === undefined ? 'neutral' : it.label;
+      const j = counters[lab]++, two = (counts[lab] || 0) > 9;
+      const x = FEED_COLS[lab] + (two ? (j % 2 ? 0.3 : -0.3) : 0), y = -2.0 + (two ? Math.floor(j / 2) : j) * 0.42;
+      const conf = clamp(it.confidence || 0.5, 0, 1);
+      parts.push({ w: 0.4 + conf, gen: G.ball(x, y, 0, 0.1 + 0.08 * conf), col: COL[lab], k: [0.1, 0.24] });
+    }
+    parts.push({ w: 1.2, gen: G.seg(-3.6, -2.35, 3.6, -2.35, 0.03), col: COL.grey, k: [0.08, 0.16] });
+    parts.push(dust(1.2));
+    const net = (d.mood && d.mood.net) || 0;
+    const mood = net > 0.15 ? 'Leaning bullish' : net < -0.15 ? 'Leaning bearish' : 'Mixed';
+    const anchors = ['bearish', 'neutral', 'bullish'].map((lab) =>
+      A(FEED_COLS[lab], -2.6, `${lab[0].toUpperCase() + lab.slice(1)} · ${counts[lab] || 0}`, '', 'c', false));
+    anchors.push(A(0, 2.55, `${d.query.toUpperCase()}: ${mood}`, `${d.items.length} latest headlines, judged on this computer`, 'c', true, true));
+    return makeForm(parts, { anchors, seed: 17 });
+  }
+  const busy = feed.status === 'loading';
+  return makeForm([
+    { w: 5, gen: (R) => { const a = R() * TAU, rr = 1.6 + R() * 0.8; return [Math.cos(a) * rr, (R() - 0.5) * 0.06, Math.sin(a) * rr]; },
+      col: (v) => mix(COL.bearish, COL.bullish, (Math.atan2(v[2], v[0]) / TAU + 0.5)), k: busy ? [0.16, 0.32] : [0.08, 0.18] },
+    { w: 2, gen: G.shell(0, 0, 0, 0.7, 0.05), col: COL.white, k: [0.1, 0.22] },
+    dust(0.8),
+  ], { spin: busy ? 2.2 : 0.3, tilt: 0.38, anchors: [] });
+}
+function ago(iso) {
+  if (!iso) return '';
+  const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
+  return m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
+}
+function renderFeed() {
+  const list = $('feedList'), d = feed.data;
+  list.replaceChildren();
+  if (!d) return;
+  for (const it of d.items.slice(0, 6)) {
+    const li = el('li'), chip = el('span', 'chip', it.label), txt = el('span');
+    chip.dataset.label = it.label;
+    txt.append(el('span', 'fh', it.headline.length > 120 ? it.headline.slice(0, 117) + '…' : it.headline),
+      el('span', 'fm', [it.source, ago(it.published), `${Math.round(it.confidence * 100)}% sure`].filter(Boolean).join(' · ')));
+    li.append(chip, txt);
+    li.title = 'Open this headline in the single-headline view';
+    li.addEventListener('click', () => {
+      const k = SCENES.findIndex((s) => s.id === 'what');
+      setScene(k, 1);
+      $('liveInput').value = it.headline;
+      analyzeHeadline(it.headline);
+    });
+    list.append(li);
+  }
+  const bad = (d.sources || []).filter((s) => !s.ok).map((s) => s.name);
+  const m = d.mood || {};
+  $('feedMsg').textContent = d.items.length
+    ? `${d.items.length} headlines · ${m.bullish || 0} bullish · ${m.neutral || 0} neutral · ${m.bearish || 0} bearish${bad.length ? ` · ${bad.join(', ')} unavailable` : ''}`
+    : `No headlines found${bad.length ? ` (${bad.join(', ')} could not be reached: is this computer online?)` : '. Try another ticker or topic.'}`;
+}
+async function loadFeed(q) {
+  if (!live.health) { $('feedMsg').textContent = 'Live headlines need the OwnAlpha server: run docker compose up --build, then open http://localhost:8000/present'; return; }
+  feed.query = q; feed.status = 'loading';
+  $('feedMsg').textContent = `Fetching the latest headlines for “${q}” and judging each one on this computer…`;
+  $('feedBtn').disabled = true;
+  if (current().feed) refreshForm();
+  try {
+    feed.data = await api(`/live?q=${encodeURIComponent(q)}&limit=18`, {}, 120000);
+    feed.status = 'done'; feed.at = Date.now();
+    renderFeed();
+  } catch (err) {
+    feed.status = 'error';
+    $('feedMsg').textContent = `Could not load headlines: ${err.message}`;
+  }
+  $('feedBtn').disabled = false;
+  if (current().feed) refreshForm();
+}
+$('feedForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const q = $('feedInput').value.trim();
+  if (q) loadFeed(q);
+});
+
+// Results formation: four bars, longer = better macro-F1; dashed outlines while results are pending
+function buildResults() {
+  const x0 = -3.4, L = 6.4, parts = [], anchors = [];
+  const modes = RESULTS && RESULTS.modes, cmp = RESULTS && RESULTS.claude_comparison;
+  const ys = cmp ? [2.0, 1.0, 0, -1.0, -2.0] : [1.65, 0.55, -0.55, -1.65];
+  if (cmp && cmp.modes && cmp.modes.claude_api) {
+    const c = cmp.modes.claude_api.macro_f1, y = ys[4], len = Math.max(0.05, L * clamp(c, 0, 1));
+    const ours = cmp.modes.fine_tuned ? ` · ours ${cmp.modes.fine_tuned.macro_f1.toFixed(2)} on the same` : '';
+    parts.push({ w: 0.6 + 2.6 * clamp(c, 0, 1), gen: G.fill(x0 + len / 2, y, len, 0.3, 0.06), col: COL.white, k: [0.1, 0.22] });
+    parts.push({ w: 0.35, gen: G.rect(x0 + L / 2, y, L, 0.42, 0.03), col: COL.grey, k: [0.04, 0.1] });
+    anchors.push(A(x0, y + 0.55, 'Rented: Claude', '', 'r'));
+    anchors.push(A(x0 + len + 0.25, y, c.toFixed(2), `${cmp.n} test headlines${ours}`, 'r'));
+  }
+  METHODS.forEach(([key, name, sub], k) => {
+    const m = modes && modes[key], y = ys[k], owned = k === 3;
+    anchors.push(A(x0, y + 0.55, name, '', 'r', owned));
+    if (m && typeof m.macro_f1 === 'number') {
+      const len = Math.max(0.05, L * clamp(m.macro_f1, 0, 1));
+      parts.push({ w: 0.6 + 2.6 * clamp(m.macro_f1, 0, 1), gen: G.fill(x0 + len / 2, y, len, 0.3, 0.06), col: owned ? COL.amber : COL.ice, k: owned ? [0.22, 0.38] : [0.14, 0.28] });
+      parts.push({ w: 0.35, gen: G.rect(x0 + L / 2, y, L, 0.42, 0.03), col: COL.grey, k: [0.04, 0.1] });
+      const extra = [typeof m.accuracy === 'number' ? `accuracy ${m.accuracy.toFixed(2)}` : '', typeof m.ms_per_item === 'number' ? `${Math.round(m.ms_per_item)} ms per headline` : ''].filter(Boolean).join(' · ');
+      anchors.push(A(x0 + len + 0.25, y, m.macro_f1.toFixed(2), extra, 'r', owned));
+    } else {
+      parts.push({ w: 1.4, gen: G.rect(x0 + L / 2, y, L, 0.42, 0.04), col: COL.grey, k: [0.08, 0.18] });
+      anchors.push(A(x0 + L + 0.25, y, modes ? 'not run' : 'pending', '', 'r'));
+    }
+  });
+  parts.push({ w: 0.5, gen: G.seg(x0, ys[ys.length - 1] - 0.5, x0, ys[0] + 0.5, 0.03), col: COL.grey, k: [0.1, 0.2] });
+  parts.push(dust(0.6));
+  return makeForm(parts, { anchors, seed: 13 });
+}
+
+// ============================================================
+// 6. Talking to the OwnAlpha API (same origin when served at /present)
+// ============================================================
+const API = (() => {
+  const q = new URLSearchParams(location.search).get('api');
+  if (q) return q.replace(/\/$/, '');
+  return location.protocol.startsWith('http') ? '' : null;
+})();
+async function api(path, opts = {}, timeout = 4000) {
+  if (API === null) throw new Error('No server: open this page from http://localhost:8000/present');
+  const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), timeout);
+  try {
+    const r = await fetch(API + path, { ...opts, signal: ctl.signal });
+    if (!r.ok) {
+      let msg = `HTTP ${r.status}`;
+      try { const j = await r.json(); if (j.detail) msg = typeof j.detail === 'string' ? j.detail : msg; } catch { /* not JSON */ }
+      throw new Error(msg);
+    }
+    return await r.json();
+  } finally { clearTimeout(tm); }
+}
+async function checkHealth() {
+  try {
+    live.health = await api('/health', {}, 3000);
+    const h = live.health;
+    $('chip').classList.add('ok');
+    $('chipText').textContent = h.status === 'ok'
+      ? `OwnAlpha running on this computer · ${h.default_mode.replace(/_/g, ' ')} · ${h.device}`
+      : 'OwnAlpha server up, but the model did not load (keyword stand-in)';
+  } catch {
+    live.health = null;
+    $('chip').classList.remove('ok');
+    $('chipText').textContent = 'Offline preview · start the server for the live demo';
+  }
+  if (current().live) renderLiveIdle();
+  if (current().feed && !feed.data && live.health) loadFeed(feed.query);
+}
+async function loadMetrics() {
+  try {
+    const m = await api('/metrics', {}, 4000);
+    if (m.evaluation && m.evaluation.modes) RESULTS = { ...m.evaluation, source: 'server' };
+    live.stats = m.live || null;
+  } catch { /* keep whatever we had */ }
+  invalidate('results'); invalidate('loop');
+  if (['results', 'loop'].includes(SCENES[sceneIdx].id)) refreshForm();
+  renderDynamicNotes();
+}
+function acceptMetricsFile(obj) {                 // accepts results/metrics.json or a saved GET /metrics answer
+  const ev = obj && (obj.modes ? obj : obj.evaluation);
+  if (!ev || !ev.modes) { toast('That file has no "modes" results'); return; }
+  RESULTS = { ...ev, source: 'file' };
+  invalidate('results');
+  toast('Results loaded');
+  const k = SCENES.findIndex((s) => s.id === 'results');
+  setScene(k, 0);
+}
+
+// ============================================================
+// 7. Navigation and the text on screen
+// ============================================================
+let sceneIdx = 0, stageIdx = 0;
+const cache = new Map();
+const current = () => SCENES[sceneIdx].stages[stageIdx];
+const keyOf = (s, g) => `${s}.${g}`;
+function invalidate(id) { const s = SCENES.findIndex((x) => x.id === id); SCENES[s].stages.forEach((_, g) => cache.delete(keyOf(s, g))); }
+function formFor(s, g) {
+  const k = keyOf(s, g);
+  if (!cache.has(k)) cache.set(k, SCENES[s].stages[g].build());
+  return cache.get(k);
+}
+let activeForm = null;
+function refreshForm() { cache.delete(keyOf(sceneIdx, stageIdx)); activeForm = formFor(sceneIdx, stageIdx); state.kick = Math.max(state.kick, 0.35); state.switchedAt = clock.t; }
+
+function renderBody(items) {
+  const body = $('body');
+  body.replaceChildren();
+  for (const it of items || []) {
+    let p;
+    if (typeof it === 'string') p = el('p', '', it);
+    else if (it.mono) p = el('p', 'mono', it.mono);
+    else if (it.small !== undefined) p = el('p', 'small', it.small);
+    else { p = el('p'); p.append(el('b', '', it.b), document.createTextNode(it.t || '')); }
+    if (it.id) p.id = it.id;
+    body.append(p);
+  }
+}
+function renderDynamicNotes() {
+  const rn = $('resultsNote');
+  if (rn) {
+    if (RESULTS && RESULTS.modes) {
+      const n = RESULTS.test_size ? `${RESULTS.test_size} test headlines` : 'test set';
+      const c = RESULTS.claude_comparison;
+      rn.textContent = `Scored on ${n}${RESULTS.device ? ` · ${RESULTS.device}` : ''}${c ? ` · Claude on a sample of ${c.n}` : ''} · from results/metrics.json`;
+    } else rn.textContent = 'Results appear here once results/metrics.json exists (served at /metrics), or drop the file onto this page.';
+  }
+  const ls = $('loopStat');
+  const pl = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  if (ls) ls.textContent = live.stats ? `On this computer so far: ${pl(live.stats.predictions_logged, 'answer')} logged, ${pl(live.stats.expert_corrections, 'analyst correction')}.` : '';
+}
+function setScene(s, g = 0, quiet = false) {
+  sceneIdx = clamp(s, 0, SCENES.length - 1);
+  stageIdx = clamp(g, 0, SCENES[sceneIdx].stages.length - 1);
+  const sc = SCENES[sceneIdx], st = current();
+  activeForm = formFor(sceneIdx, stageIdx);
+  state.kick = quiet ? 0.2 : 0.55;
+  state.switchedAt = clock.t;
+  document.body.classList.toggle('split', sc.layout === 'split');
+  const panel = $('panel');
+  panel.classList.add('swap');
+  clearTimeout(setScene.timer);
+  setScene.timer = setTimeout(() => {
+    $('eyebrow').textContent = st.eyebrow || '';
+    $('title').textContent = st.title || '';
+    renderBody(st.body);
+    renderDynamicNotes();
+    $('live').hidden = !st.live;
+    if (st.live) renderLiveIdle();
+    $('feed').hidden = !st.feed;
+    if (st.feed && feed.data) renderFeed();
+    panel.classList.remove('swap');
+  }, quiet ? 0 : 220);
+  if (sc.layout === 'center') {
+    $('coverEyebrow').textContent = st.eyebrow;
+    $('coverSub').textContent = 'A private AI analyst that reads market headlines, explains its call, and learns from your own team, running on your own computer.';
+    $('coverTeam').textContent = TEAM;
+  }
+  renderProgress();
+  renderNotes();
+  history.replaceState(null, '', `#${sceneIdx + 1}${stageIdx ? '.' + (stageIdx + 1) : ''}`);
+  if (sc.id === 'results' || sc.id === 'loop') loadMetrics();
+  clearInterval(setScene.feedTimer);
+  if (st.feed) {
+    if (feed.status !== 'loading' && (!feed.data || Date.now() - feed.at > 90000)) loadFeed(feed.query);
+    setScene.feedTimer = setInterval(() => { if (feed.status !== 'loading') loadFeed(feed.query); }, 90000);
+  }
+}
+function go(d) {
+  const sc = SCENES[sceneIdx];
+  if (d > 0) {
+    if (stageIdx < sc.stages.length - 1) setScene(sceneIdx, stageIdx + 1);
+    else if (sceneIdx < SCENES.length - 1) setScene(sceneIdx + 1, 0);
+    else { state.kick = 0.8; toast('That’s the end'); }
+  } else {
+    if (stageIdx > 0) setScene(sceneIdx, stageIdx - 1);
+    else if (sceneIdx > 0) setScene(sceneIdx - 1, SCENES[sceneIdx - 1].stages.length - 1);
+  }
+}
+function renderProgress() {
+  const nav = $('progress');
+  nav.replaceChildren(...SCENES.map((_, k) => el('i', k === sceneIdx ? 'on' : '')), el('span', '', `${sceneIdx + 1} / ${SCENES.length}`));
+}
+
+let toastTimer = 0;
+function toast(msg) {
+  const t = $('toast');
+  t.textContent = msg; t.classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 1800);
+}
+
+// speaker notes: N shows them at the bottom, P opens them in their own window (drag it to another screen)
+let notesWin = null;
+function renderNotes() {
+  const sc = SCENES[sceneIdx], next = SCENES[sceneIdx + 1];
+  $('notes').textContent = sc.notes;
+  if (!notesWin || notesWin.closed) return;
+  const d = notesWin.document;
+  d.body.replaceChildren(
+    el('p', 'meta', `Scene ${sceneIdx + 1} of ${SCENES.length}${sc.stages.length > 1 ? ` · step ${stageIdx + 1} of ${sc.stages.length}` : ''}`),
+    el('h1', '', current().title),
+    el('p', 'say', sc.notes),
+    el('p', 'meta', next ? `Next: ${next.stages[0].title}` : 'Last scene'),
+  );
+}
+function openNotesWindow() {
+  notesWin = window.open('', 'ownalpha-notes', 'width=620,height=720');
+  if (!notesWin) { toast('Allow pop-ups to open the notes window'); return; }
+  const d = notesWin.document;
+  d.title = 'OwnAlpha: speaker notes';
+  const style = d.createElement('style');
+  style.textContent = 'body{margin:0;padding:28px;background:#0b0f18;color:#e8ecf3;font:20px/1.55 system-ui,sans-serif}h1{font-size:26px;margin:6px 0 16px;color:#ffb84d}.meta{color:#8a94a6;font-size:15px;margin:0}.say{margin:0 0 22px}';
+  d.head.replaceChildren(style);
+  d.onkeydown = onKey;                              // arrow keys in the notes window drive the talk too
+  renderNotes();
+}
+
+// ============================================================
+// 8. Live demo panel
+// ============================================================
+function renderLiveIdle() {
+  const ok = !!live.health;
+  $('liveInput').disabled = $('liveBtn').disabled = !ok || live.status === 'loading';
+  if (!ok) $('liveMsg').textContent = 'The live demo needs the OwnAlpha server: run docker compose up --build, then open http://localhost:8000/present';
+  else if (live.status === 'idle') $('liveMsg').textContent = 'Type any market headline and press Enter. The answer is computed on this computer.';
+}
+function renderLiveResult(r) {
+  const out = $('liveOut');
+  out.replaceChildren();
+  const lab = el('div', 'res-label', r.label); lab.dataset.label = r.label;
+  const bars = el('div', 'res-bars');
+  for (const name of ['bullish', 'neutral', 'bearish']) {
+    const v = (r.probabilities && r.probabilities[name]) || 0, row = el('div', 'res-bar'), track = el('i'), fill = el('b');
+    row.dataset.label = name; fill.style.width = `${Math.round(v * 100)}%`; track.append(fill);
+    row.append(el('span', '', name), track, el('em', '', `${Math.round(v * 100)}%`));
+    bars.append(row);
+  }
+  out.append(lab, bars);
+  if (r.explanation) out.append(el('p', 'res-reason', r.explanation));
+  const prec = el('ul', 'res-prec');
+  for (const e of (r.evidence || []).slice(0, 3)) {
+    const li = el('li'); const txt = e.text.length > 110 ? e.text.slice(0, 107) + '…' : e.text;
+    li.append(el('span', '', `${e.label} · ${Number(e.similarity).toFixed(2)}`), document.createTextNode(`  ${txt}`));
+    prec.append(li);
+  }
+  if (prec.childElementCount) out.append(prec);
+  out.append(el('p', 'res-meta', `${r.mode.replace(/_/g, ' ')} · ${Math.round(r.latency_ms)} ms · computed on this computer · not investment advice`));
+  const fb = el('p', 'res-fb');
+  fb.append(el('span', '', 'Analyst says:'));
+  for (const name of ['bullish', 'neutral', 'bearish']) {
+    const b = el('button', '', name); b.type = 'button';
+    b.addEventListener('click', () => sendFeedback(r, name));
+    fb.append(b);
+  }
+  out.append(fb);
+  if (live.health && live.health.claude_second_opinion) {
+    const row = el('p', 'res-fb'), btn = el('button', '', 'Ask Claude for a second opinion');
+    btn.type = 'button';
+    row.append(el('span', '', r.confidence < 0.6 ? 'OwnAlpha is unsure about this one.' : 'Double-check with a large rented model:'), btn);
+    const said = el('p', 'res-claude'); said.hidden = true;
+    btn.addEventListener('click', async () => {
+      btn.disabled = true; btn.textContent = 'Asking Claude…';
+      try {
+        const res = await api('/second-opinion', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ headline: r.headline }) }, 45000);
+        said.replaceChildren(el('b', '', `Claude says ${res.claude.label}. `), document.createTextNode(
+          `${res.claude.reason ? res.claude.reason + ' ' : ''}${res.agree ? 'Agrees with OwnAlpha.' : 'Disagrees with OwnAlpha: worth an analyst’s look.'} (only the headline was sent)`));
+      } catch (err) { said.textContent = `Claude could not answer: ${err.message}`; }
+      said.hidden = false; btn.textContent = 'Asked'; 
+    });
+    out.append(row, said);
+  }
+  out.hidden = false;
+}
+async function analyzeHeadline(text) {
+  live.status = 'loading'; live.result = null;
+  $('liveOut').hidden = true;
+  $('liveMsg').textContent = 'Thinking on this computer… (the one-sentence reason takes a few seconds on a CPU)';
+  renderLiveIdle(); refreshForm();
+  try {
+    const r = await api('/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ headline: text, mode: 'auto', explain: true, k: 3 }) }, 90000);
+    live.status = 'done'; live.result = r;
+    $('liveMsg').textContent = '';
+    renderLiveResult(r);
+  } catch (err) {
+    live.status = 'error';
+    $('liveMsg').textContent = `Could not analyze: ${err.message}`;
+  }
+  renderLiveIdle(); refreshForm();
+}
+async function sendFeedback(r, label) {
+  try {
+    const res = await api('/feedback', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ headline: r.headline, expert_label: label, prediction_id: r.prediction_id ?? null }) }, 8000);
+    const n = res.totals ? res.totals.expert_corrections : null;
+    toast(res.model_was_right ? `Saved: analyst agrees${n !== null ? ` · ${n} labels collected` : ''}` : `Correction saved for the next training round${n !== null ? ` · ${n} collected` : ''}`);
+    live.stats = res.totals || live.stats;
+  } catch (err) { toast(`Feedback not saved: ${err.message}`); }
+}
+$('liveForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const text = $('liveInput').value.trim();
+  if (text.length < 3) { $('liveMsg').textContent = 'Type a headline first (at least 3 characters).'; return; }
+  analyzeHeadline(text);
+});
+
+// ============================================================
+// 9. Keyboard, mouse, dropped files
+// ============================================================
+const state = {
+  kick: 1, explode: 0, explodeTarget: 0, rotX: 0, rotY: 0, rotXT: 0, rotYT: 0, zoom: 9, zoomT: 9,
+  offX: 2.9, offXT: 2.9, scl: 0.85, sclT: 0.85, switchedAt: 0, lastHandAt: -10, field: 0, fieldT: 0,
+  mouseAt: -10, drag: null, pinch: null,
+};
+const clock = { t: 0, last: performance.now() };
+const cursorNdc = new THREE.Vector2(0, 0);
+const handVisible = () => clock.t - state.lastHandAt < 0.5;
+
+function onKey(e) {
+  const typing = e.target && e.target.tagName === 'INPUT';
+  if (typing) { if (e.key === 'Escape') e.target.blur(); return; }
+  const k = e.key;
+  if (k === 'ArrowRight' || k === ' ' || k === 'PageDown') { e.preventDefault(); go(1); }
+  else if (k === 'ArrowLeft' || k === 'PageUp') { e.preventDefault(); go(-1); }
+  else if (k === 'Home') setScene(0);
+  else if (k === 'End') setScene(SCENES.length - 1);
+  else if (/^[0-9]$/.test(k)) setScene(k === '0' ? 9 : +k - 1);
+  else if (k === 'n' || k === 'N') $('notes').hidden = !$('notes').hidden;
+  else if (k === 'p' || k === 'P') openNotesWindow();
+  else if (k === 'h' || k === 'H') document.body.classList.toggle('clean');
+  else if (k === 'c' || k === 'C') { if (hand.landmarker) $('cam').hidden = !$('cam').hidden; }
+  else if (k === 'f' || k === 'F') { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.(); }
+  else if (k === 'e' || k === 'E') state.kick = 1;
+  else if (k === 'r' || k === 'R') { state.rotXT = state.rotYT = 0; state.zoomT = 9; }
+  else if (k === 'l' || k === 'L') { if (current().live) { e.preventDefault(); $('liveInput').focus(); } else if (current().feed) { e.preventDefault(); $('feedInput').focus(); } }
+}
+addEventListener('keydown', onKey);
+
+canvas.addEventListener('pointermove', (e) => {
+  state.mouseAt = clock.t;
+  if (!handVisible()) cursorNdc.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight * 2 - 1));
+  if (state.drag) {
+    state.rotYT = state.drag.ry + (e.clientX - state.drag.x) / innerWidth * 3;
+    state.rotXT = clamp(state.drag.rx + (e.clientY - state.drag.y) / innerHeight * 2, -0.9, 0.9);
+  }
+});
+canvas.addEventListener('pointerdown', (e) => { state.drag = { x: e.clientX, y: e.clientY, rx: state.rotXT, ry: state.rotYT }; canvas.setPointerCapture(e.pointerId); });
+addEventListener('pointerup', () => { state.drag = null; });
+canvas.addEventListener('dblclick', () => { state.kick = 1; });
+canvas.addEventListener('wheel', (e) => { e.preventDefault(); state.zoomT = clamp(state.zoomT + e.deltaY * 0.005, 5, 14); }, { passive: false });
+addEventListener('dragover', (e) => e.preventDefault());
+addEventListener('drop', async (e) => {
+  e.preventDefault();
+  const f = e.dataTransfer.files[0];
+  if (!f) return;
+  try { acceptMetricsFile(JSON.parse(await f.text())); } catch { toast('Drop results/metrics.json here to show the results'); }
+});
+
+// ============================================================
+// 10. Hand tracking: webcam -> MediaPipe -> 21 points per hand -> gestures
+// ============================================================
+const hand = { landmarker: null, video: $('video'), lastVideoTime: -1, prevX: null, prevT: 0, vx: 0, lastSwipe: -10, pinching: false };
+const overlay = $('overlay'), octx = overlay.getContext('2d');
+const CONN = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+
+function features(lm) {
+  const d = (a, b) => Math.hypot(lm[a].x - lm[b].x, lm[a].y - lm[b].y);
+  const palm = d(0, 9) + 1e-6;                                   // wrist to middle-finger root: our ruler
+  const ext = [[8, 5], [12, 9], [16, 13], [20, 17]].map(([tip, root]) => smooth(0.95, 1.6, d(0, tip) / (d(0, root) + 1e-6)));
+  const open = (ext[0] + ext[1] + ext[2] + ext[3]) / 4;          // 0 = fist, 1 = fingers straight
+  const spread = d(8, 20) / palm;                                // index tip to pinky tip: ~1 together, ~2 spread wide
+  const pinch = d(4, 8) / palm;                                  // thumb tip to index tip
+  const cx = (lm[0].x + lm[5].x + lm[9].x + lm[13].x + lm[17].x) / 5;
+  const cy = (lm[0].y + lm[5].y + lm[9].y + lm[13].y + lm[17].y) / 5;
+  return { open, spread, pinch, idx: ext[0], cx, cy, size: palm };
+}
+function processHands(hands, t) {
+  const label = $('gesture');
+  if (!hands.length) { label.textContent = 'No hand in view'; hand.pinching = false; state.pinch = null; return; }
+  if (t - state.lastHandAt > 0.3) { hand.prevX = null; hand.vx = 0; }
+  state.lastHandAt = t;
+  const feats = hands.map(features);
+  const main = feats.reduce((a, b) => (b.size > a.size ? b : a));
+  const sx = 1 - main.cx, sy = main.cy;                          // mirror so moving right moves right
+  cursorNdc.set(sx * 2 - 1, -(sy * 2 - 1));
+
+  // pinch with hysteresis: closes under 0.22 x palm, opens again above 0.38
+  if (!hand.pinching && main.pinch < 0.22 && main.idx > 0.25) {   // index partly straight, so a fist is not a pinch
+    hand.pinching = true; state.pinch = { x: sx, y: sy, rx: state.rotXT, ry: state.rotYT }; }
+  else if (hand.pinching && main.pinch > 0.38) { hand.pinching = false; state.pinch = null; }
+  if (hand.pinching && state.pinch) {                            // pinch and drag = rotate
+    state.rotYT = state.pinch.ry + (sx - state.pinch.x) * 4;
+    state.rotXT = clamp(state.pinch.rx + (sy - state.pinch.y) * 3, -0.9, 0.9);
+  }
+
+  // spread fingers wide = burst; an ordinary open hand does not burst
+  state.explodeTarget = hand.pinching ? 0 : smooth(0.75, 1.0, main.open) * smooth(1.35, 1.85, main.spread);
+  state.fieldT = hand.pinching ? 0 : smooth(0.35, 0.7, main.open);   // open hand pushes particles, fist passes through
+
+  // fast swipe = next / previous scene
+  if (hand.prevX !== null) hand.vx = lerp(hand.vx, (sx - hand.prevX) / Math.max(t - hand.prevT, 1 / 120), 0.5);
+  hand.prevX = sx; hand.prevT = t;
+  if (!hand.pinching && Math.abs(hand.vx) > 1.6 && main.open > 0.45 && t - hand.lastSwipe > 1.0) {
+    hand.lastSwipe = t;
+    go(hand.vx < 0 ? 1 : -1);                                    // swipe left = next
+    toast(hand.vx < 0 ? 'Next ›' : '‹ Back');
+    hand.vx = 0;
+  }
+
+  // two hands: distance between palms = zoom
+  if (feats.length >= 2) {
+    const dd = Math.hypot(feats[0].cx - feats[1].cx, feats[0].cy - feats[1].cy);
+    state.zoomT = lerp(12.5, 6, smooth(0.15, 0.75, dd));
+  }
+  label.textContent = hand.pinching ? 'Pinch · drag to rotate'
+    : state.explodeTarget > 0.5 ? 'Fingers spread · burst'
+    : main.open < 0.3 ? 'Fist · passes through' : 'Open hand · parts the particles';
+}
+function drawSkeleton(hands) {
+  const W = overlay.width, H = overlay.height;
+  octx.clearRect(0, 0, W, H);
+  octx.strokeStyle = '#FFB84D'; octx.fillStyle = '#fff'; octx.lineWidth = Math.max(2, W / 200);
+  for (const lm of hands) {
+    octx.beginPath();
+    for (const [a, b] of CONN) { octx.moveTo(lm[a].x * W, lm[a].y * H); octx.lineTo(lm[b].x * W, lm[b].y * H); }
+    octx.stroke();
+    for (const p of lm) { octx.beginPath(); octx.arc(p.x * W, p.y * H, octx.lineWidth * 1.4, 0, TAU); octx.fill(); }
+  }
+}
+function detectHands(t) {
+  const v = hand.video;
+  if (v.readyState < 2 || v.currentTime === hand.lastVideoTime) return;
+  hand.lastVideoTime = v.currentTime;
+  const res = hand.landmarker.detectForVideo(v, performance.now());
+  const hands = res.landmarks || [];
+  drawSkeleton(hands);
+  processHands(hands, t);
+}
+async function loadHandModel() {
+  const { FilesetResolver, HandLandmarker } = await import(`${MP_URL}/vision_bundle.mjs`);
+  const files = await FilesetResolver.forVisionTasks(`${MP_URL}/wasm`);
+  const opts = (delegate) => ({ baseOptions: { modelAssetPath: HAND_MODEL, delegate }, runningMode: 'VIDEO', numHands: 2,
+    minHandDetectionConfidence: 0.6, minHandPresenceConfidence: 0.5, minTrackingConfidence: 0.5 });
+  try { return await HandLandmarker.createFromOptions(files, opts('GPU')); }
+  catch { return await HandLandmarker.createFromOptions(files, opts('CPU')); }
+}
+async function openCamera() {
+  if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error('no media'), { name: 'NoMedia' });
+  const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, facingMode: 'user' }, audio: false });
+  hand.video.srcObject = stream;
+  await hand.video.play();
+}
+function explainError(err) {
+  if (err?.name === 'NotAllowedError') return 'Camera permission was refused. Allow the camera in the address bar and try again.';
+  if (err?.name === 'NotFoundError') return 'No camera found. Use the keyboard and mouse instead.';
+  if (err?.name === 'NoMedia' || err?.name === 'SecurityError') return 'This browser blocks the camera for this address. Open the page from http://localhost.';
+  if (err?.name === 'NotReadableError') return 'Another app (a video call?) is using the camera. Close it and try again.';
+  return 'Hand tracking could not download (it needs jsDelivr and Google). Use the keyboard and mouse instead.';
+}
+let camBusy = false;
+async function startCamera() {
+  if (camBusy || hand.landmarker) return;
+  camBusy = true; $('camBtn').disabled = true;
+  $('introNote').textContent = 'Opening the camera and downloading hand tracking…';
+  try {
+    const timeout = new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 60000));
+    const [lm] = await Promise.race([Promise.all([loadHandModel(), openCamera()]), timeout]);
+    hand.landmarker = lm;
+    overlay.width = hand.video.videoWidth || 640; overlay.height = hand.video.videoHeight || 480;
+    $('cam').hidden = false;
+    $('intro').classList.add('hide');
+    toast('Camera on · raise your hand');
+  } catch (err) {
+    console.error(err);
+    hand.video.srcObject?.getTracks().forEach((tr) => tr.stop());
+    $('introNote').textContent = explainError(err);
+    $('camBtn').disabled = false;
+  }
+  camBusy = false;
+}
+$('camBtn').addEventListener('click', startCamera);
+$('keysBtn').addEventListener('click', () => { $('intro').classList.add('hide'); toast('→ next · ← back · drag to rotate'); });
+
+// ============================================================
+// 11. Layout and the animation loop
+// ============================================================
+const anchorPool = [];
+function anchorEl(k) {
+  while (anchorPool.length <= k) {
+    const d = el('div', 'anchor'); d.append(el('b'), el('small'));
+    $('anchors').append(d); anchorPool.push(d);
+  }
+  return anchorPool[k];
+}
+let splitOff = 2.9, splitScale = 0.85;
+function resize() {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight);
+  mat.uniforms.uScale.value = renderer.getPixelRatio() * innerHeight / 900;
+  const halfW = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * 9 * camera.aspect;
+  const left = -halfW + 0.46 * 2 * halfW, right = halfW * 0.94;  // free space to the right of the text panel
+  splitOff = (left + right) / 2;
+  splitScale = clamp((right - left) / 9.4, 0.45, 1);
+}
+addEventListener('resize', resize);
+resize();
+
+const posAttr = geo.getAttribute('position'), colAttr = geo.getAttribute('aColor');
+const tmp = [0, 0, 0], v3 = new THREE.Vector3(), ray = new THREE.Vector3(), cursorLocal = new THREE.Vector3();
+function frame() {
+  requestAnimationFrame(frame);
+  const now = performance.now(), dt = Math.min((now - clock.last) / 1000, 0.05);
+  clock.last = now; clock.t += dt;
+  const t = clock.t;
+  if (hand.landmarker) detectHands(t);
+  const handOn = handVisible(), mouseOn = !handOn && t - state.mouseAt < 1.5 && !state.drag;
+  if (!handOn) {
+    state.explodeTarget = 0;
+    state.fieldT = mouseOn ? 0.8 : 0;
+    if (!state.drag && t - state.lastHandAt > 0.6) { state.rotXT *= 0.985; state.rotYT *= 0.985; }   // drift back to the front
+  }
+  const form = activeForm;
+  if (!form) { composer.render(); return; }
+
+  state.kick = damp(state.kick, 0, 1.8, dt);
+  state.explode = damp(state.explode, state.explodeTarget, 5, dt);
+  state.field = damp(state.field, state.fieldT, 6, dt);
+  state.rotX = damp(state.rotX, state.rotXT, 4, dt);
+  state.rotY = damp(state.rotY, state.rotYT, 4, dt);
+  state.zoom = damp(state.zoom, state.zoomT, 3, dt);
+  const split = SCENES[sceneIdx].layout === 'split';
+  state.offX = damp(state.offX, split ? splitOff : 0, 3, dt);
+  state.scl = damp(state.scl, split ? splitScale : 1, 3, dt);
+  const E = Math.max(state.explode, state.kick * 0.6);
+  const sway = Math.sin(t * 0.35) * 0.1;
+  world.position.set(state.offX, 0, 0);
+  world.scale.setScalar(state.scl);
+  world.rotation.set(state.rotX, state.rotY + sway, 0);
+  camera.position.z = state.zoom;
+  world.updateMatrixWorld();
+  scene.getObjectByName('stars').rotation.y = t * 0.004;
+
+  // where is the hand (or mouse) in the 3D scene? cast a ray to the z = 0 plane
+  const F = state.field;
+  if (F > 0.01) {
+    ray.set(cursorNdc.x, cursorNdc.y, 0.5).unproject(camera).sub(camera.position).normalize();
+    const s = -camera.position.z / ray.z;
+    v3.copy(camera.position).addScaledVector(ray, s);
+    cursor.position.copy(v3);
+    cursorLocal.copy(v3); world.worldToLocal(cursorLocal);
+  }
+  cursor.material.uniforms.uA.value = (handOn ? 1 : 0) * clamp(F + 0.3, 0, 1);
+  cursor.visible = handOn;
+
+  // moving parts (flows along paths)
+  for (const d of form.dyn) {
+    for (let j = 0; j < d.n; j++) {
+      let u = d.u0[j] + t * d.speed; u -= Math.floor(u);
+      d.path(u, tmp);
+      const i3 = (d.start + j) * 3;
+      form.p[i3] = tmp[0] + d.off[j * 3]; form.p[i3 + 1] = tmp[1] + d.off[j * 3 + 1]; form.p[i3 + 2] = tmp[2] + d.off[j * 3 + 2];
+    }
+  }
+
+  const T = form.p, TC = form.c, kc = 1 - Math.exp(-dt * 3);
+  const spin = form.spin, ca = Math.cos(t * spin), sa = Math.sin(t * spin), ct = Math.cos(form.tilt), st = Math.sin(form.tilt);
+  const FR = 1.15, FR2 = FR * FR, FS = 0.9 * F, cx = cursorLocal.x, cy = cursorLocal.y, cz = cursorLocal.z;
+  for (let i = 0, i3 = 0; i < N; i++, i3 += 3) {
+    let tx = T[i3], ty = T[i3 + 1], tz = T[i3 + 2];
+    if (spin) {
+      const rx = tx * ca - tz * sa, rz = tx * sa + tz * ca;
+      tx = rx; tz = ty * st + rz * ct; ty = ty * ct - rz * st;
+    }
+    if (E > 0.001) {
+      const len = Math.hypot(tx, ty, tz) + 0.3, s = E * (1.8 + rnd[i] * 4.5), wob = Math.sin(t * 0.9 + rnd[i] * 40) * 0.35 * E;
+      tx += (tx / len * 0.7 + dir[i3] * 0.9) * s + wob * dir[i3 + 1];
+      ty += (ty / len * 0.7 + dir[i3 + 1] * 0.9) * s + wob * dir[i3 + 2];
+      tz += (tz / len * 0.7 + dir[i3 + 2] * 0.9) * s + wob * dir[i3];
+    }
+    if (FS > 0.01) {                                             // push particles away from the hand
+      const dx = tx - cx, dy = ty - cy, dz = (tz - cz) * 0.5, d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 < FR2) {
+        const d = Math.sqrt(d2) + 1e-4, f = (1 - d / FR), push = f * f * FS * FR;
+        tx += dx / d * push; ty += dy / d * push; tz += dz / d * push;
+      }
+    }
+    const k = 1 - Math.exp(-dt * spd[i]);
+    pos[i3] += (tx - pos[i3]) * k; pos[i3 + 1] += (ty - pos[i3 + 1]) * k; pos[i3 + 2] += (tz - pos[i3 + 2]) * k;
+    col[i3] += (TC[i3] - col[i3]) * kc; col[i3 + 1] += (TC[i3 + 1] - col[i3 + 1]) * kc; col[i3 + 2] += (TC[i3 + 2] - col[i3 + 2]) * kc;
+  }
+  posAttr.needsUpdate = true; colAttr.needsUpdate = true;
+
+  // labels follow their 3D points; they fade in once the particles have settled
+  const show = clamp((t - state.switchedAt - 0.7) / 0.6, 0, 1) * clamp(1 - E * 2.5, 0, 1);
+  const anchors = form.anchors;
+  for (let k = 0; k < Math.max(anchors.length, anchorPool.length); k++) {
+    const a = anchors[k], d = anchorEl(k);
+    if (!a || show < 0.01) { d.style.opacity = 0; continue; }
+    v3.set(a.x, a.y, a.z).applyMatrix4(world.matrixWorld).project(camera);
+    const x = (v3.x + 1) / 2 * innerWidth, y = (1 - v3.y) / 2 * innerHeight;
+    const shift = a.align === 'r' ? 'translate(0,-50%)' : a.align === 'l' ? 'translate(-100%,-50%)' : a.above ? 'translate(-50%,-100%)' : 'translate(-50%,0)';
+    d.className = `anchor ${a.align}${a.hot ? ' hot' : ''}`;
+    if (d.firstChild.textContent !== a.title) d.firstChild.textContent = a.title;
+    if (d.lastChild.textContent !== (a.sub || '')) d.lastChild.textContent = a.sub || '';
+    d.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) ${shift}`;
+    d.style.opacity = show.toFixed(3);
+  }
+
+  bloom.strength = damp(bloom.strength, form.bloom, 3, dt);
+  composer.render();
+}
+
+// ============================================================
+// 12. Start
+// ============================================================
+(async () => {
+  await Promise.race([Promise.all([
+    document.fonts.load('700 100px "Space Grotesk"'), document.fonts.load('700 100px "JetBrains Mono"'),
+  ]).catch(() => {}), sleep(2500)]);                              // particle text needs the fonts loaded first
+  const m = /^#(\d+)(?:\.(\d+))?$/.exec(location.hash);
+  setScene(m ? +m[1] - 1 : 0, m && m[2] ? +m[2] - 1 : 0, true);
+  frame();
+  checkHealth();
+  loadMetrics();
+})();
+window.ownalpha = { SCENES, setScene, go, state, acceptMetricsFile, processHands };
+</script>
+</body>
+</html>

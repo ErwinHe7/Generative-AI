@@ -1,0 +1,17 @@
+services:
+  ownalpha:
+    build: .
+    image: ownalpha:latest
+    ports:
+      - "8000:8000"
+    volumes:
+      - ownalpha-runtime:/app/runtime   # analyst feedback survives container restarts
+    environment:
+      # optional: Claude second opinions and the Claude comparison (leave unset to stay fully local)
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      # set to 0 to turn off live headlines (then nothing is fetched from the internet)
+      - OWNALPHA_LIVE_NEWS=${OWNALPHA_LIVE_NEWS:-1}
+    restart: unless-stopped
+
+volumes:
+  ownalpha-runtime:
