@@ -77,7 +77,7 @@ When the log shows `Uvicorn running on http://0.0.0.0:8000`:
 
 - **Demo page:** http://localhost:8000
 - **Interactive API docs (try every endpoint):** http://localhost:8000/docs
-- **The presentation (gesture-controlled, 3D):** http://localhost:8000/present. Allow the camera, then swipe your hand left or right to move between scenes, move an open hand through the particles, pinch and drag to rotate. Arrow keys work too; `P` opens the speaker notes in their own window. Its live-demo scene calls `/analyze` on this server, and its results scene reads `/metrics`.
+- **The presentation (gesture-controlled, 3D):** http://localhost:8000/present. Allow the camera; one hand does everything: wave left or right to move between scenes, make a fist to gather the particles and spread your fingers to burst them, pinch and drag to rotate. Press `G` to tune swipe sensitivity, direction and the fist/burst levels (saved in the browser). Arrow keys work too; `P` opens the speaker notes in their own window. Its live-demo scene calls `/analyze` on this server, and its results scene reads `/metrics`.
 - **Query every endpoint at once:** `python scripts/smoke_test.py`
 
 ### Live headlines and Claude (both optional)

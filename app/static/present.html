@@ -12,17 +12,18 @@
       http://localhost:8001/present.html  (everything works except the live demo; drop
       results/metrics.json onto the page to fill the results scene).
 
-  Gestures (webcam, processed on this computer by MediaPipe; nothing is uploaded)
+  Gestures: one hand does everything (webcam, processed on this computer by MediaPipe; nothing is uploaded)
+    wave left / right       next / previous scene (a wave that leaves the picture still counts)
+    open <-> close          the "Open" meter: fist gathers the particles, wide-spread fingers burst them
     move an open hand       particles part around your hand
-    (scene 5 pulls live headlines through GET /live; type a ticker or topic there)
-    swipe left / right      next / previous scene
     pinch and drag          rotate the 3D view
-    spread fingers wide     burst the particles; relax or make a fist to bring them back
-    two hands apart         zoom in
+    G                       gesture settings: swipe sensitivity and direction, pause between swipes,
+                            fist and burst levels, hand-detection sensitivity (saved in this browser)
+    (scene 5 pulls live headlines through GET /live; type a ticker or topic there)
 
   Keys: -> / Space / PageDown next, <- / PageUp back, 1-9 and 0 jump to a scene,
         N notes bar, P notes in a separate window, H hide the controls, C camera preview,
-        F full screen, E burst, R reset the view.
+        F full screen, E burst, R reset the view, G gesture settings.
   Needs internet the first time: Three.js and MediaPipe come from jsDelivr, the hand model (~8 MB)
   from Google, the fonts from Google Fonts.
 -->
@@ -156,7 +157,28 @@
   .camview { position: relative; aspect-ratio: 4/3; border-radius: 9px; overflow: hidden; background: #000; }
   .camview video, .camview canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
   .camview video { opacity: .55; }
-  #gesture { margin: 7px 2px 1px; font-size: 12px; color: var(--dim); }
+  #gesture { margin: 7px 2px 4px; font-size: 12px; color: var(--dim); }
+  .meter { display: grid; grid-template-columns: 44px 1fr 34px; align-items: center; gap: 6px; margin: 4px 2px; font-size: 11px; color: var(--faint); }
+  .meter em { font-style: normal; text-align: right; color: var(--dim); font-variant-numeric: tabular-nums; }
+  .track { position: relative; height: 8px; border-radius: 4px; background: rgba(255,255,255,.10); overflow: hidden; }
+  .track i { position: absolute; top: 0; bottom: 0; left: 0; width: 0; background: var(--ice); border-radius: 4px; transition: width .06s linear; }
+  .track b { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--amber); }
+  .track.mid::after { content: ''; position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: rgba(255,255,255,.35); }
+  .track.mid i { background: var(--amber); transition: none; }
+  #cam.nohand .meter { opacity: .45; }
+  #cam .mini { width: 100%; margin-top: 6px; padding: 5px 8px; font-size: 12px; }
+  #gs { position: fixed; top: 16px; right: 248px; width: 330px; padding: 16px 18px; z-index: 8; font-size: 13px; color: var(--dim); }
+  #gs[hidden] { display: none; }
+  #gs h3 { margin: 0 0 10px; font: 700 16px/1.2 var(--display); color: var(--ink); }
+  #gs label { display: block; margin: 10px 0 0; }
+  #gs label output { float: right; color: var(--ink); font-variant-numeric: tabular-nums; }
+  #gs input[type=range] { display: block; width: 100%; margin: 4px 0 0; accent-color: var(--amber); }
+  #gs .inline { display: flex; align-items: center; gap: 8px; }
+  #gs select { font: inherit; color: var(--ink); background: rgba(255,255,255,.07); border: 1px solid var(--line); border-radius: 8px; padding: 3px 6px; }
+  #gs select option { background: #10141f; }
+  #gs input[type=checkbox] { accent-color: var(--amber); width: 15px; height: 15px; }
+  #gs .hint { margin: 12px 0 0; font-size: 12px; line-height: 1.45; color: var(--faint); }
+  #gs .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; }
   #notes { position: fixed; left: 50%; bottom: 46px; transform: translateX(-50%); width: min(1000px, 90vw); padding: 14px 18px;
     font-size: 15px; line-height: 1.5; color: var(--dim); }
   #notes[hidden] { display: none; }
@@ -212,12 +234,34 @@
 <div id="chip" class="glass chrome" role="status"><i></i><span id="chipText">Checking for the OwnAlpha server…</span></div>
 <nav id="progress" class="chrome" aria-label="Scene progress"></nav>
 <div id="help" class="glass chrome">
-  <b>Hand</b> move = part particles · swipe ← → = next / back · pinch + drag = rotate · spread wide = burst<br>
-  <b>Keys</b> → ← · 1–9 · N notes · P notes window · H hide · C camera · F full screen
+  <b>Hand</b> wave ← → = next / back · fist = gather · spread wide = burst · pinch + drag = rotate<br>
+  <b>Keys</b> → ← · 1–9 · N notes · P notes window · H hide · C camera · G gesture settings · F full screen
 </div>
 <div id="cam" class="glass chrome" hidden>
   <div class="camview"><video id="video" playsinline muted></video><canvas id="overlay"></canvas></div>
   <p id="gesture">No hand in view</p>
+  <div class="meter" title="How open your hand is: 0% fist, 100% fingers spread wide"><span>Open</span>
+    <div class="track"><i id="openFill"></i><b id="fistTick"></b><b id="burstTick"></b></div><em id="openVal">–</em></div>
+  <div class="meter" title="How far the current wave is toward a page turn"><span>Swipe</span>
+    <div class="track mid"><i id="swipeFill"></i></div><em id="swipeVal"></em></div>
+  <button id="gearBtn" class="mini" type="button">Gesture settings (G)</button>
+</div>
+<div id="gs" class="glass" hidden role="dialog" aria-label="Gesture settings">
+  <h3>Gesture settings · 手势设置</h3>
+  <label>Swipe sensitivity · 翻页灵敏度 <output id="gsSensOut"></output>
+    <input id="gsSens" type="range" min="1" max="10" step="1"></label>
+  <label>Pause between page turns · 翻页间隔 <output id="gsCoolOut"></output>
+    <input id="gsCool" type="range" min="0.3" max="1.5" step="0.1"></label>
+  <label class="inline">Wave left = <select id="gsDir"><option value="left-next">next page · 下一页</option><option value="right-next">previous page · 上一页</option></select></label>
+  <label class="inline"><input id="gsOpen" type="checkbox"> Open / close hand moves the particles · 张合度控制粒子</label>
+  <label>Fist gathers below · 握拳收拢 <output id="gsFistOut"></output>
+    <input id="gsFist" type="range" min="0.1" max="0.5" step="0.05"></label>
+  <label>Spread fingers burst above · 张开爆开 <output id="gsBurstOut"></output>
+    <input id="gsBurst" type="range" min="0.6" max="0.95" step="0.01"></label>
+  <label>Hand detection · 识别灵敏度 <output id="gsDetOut"></output>
+    <input id="gsDet" type="range" min="1" max="10" step="1"></label>
+  <p class="hint">Watch the Open bar: make a fist, then spread your fingers wide. Put the two orange marks just inside those two values. Page turns missed? Raise swipe sensitivity. Pages turning on their own? Lower it.</p>
+  <div class="row"><button id="gsReset" type="button">Defaults</button><button id="gsClose" class="primary" type="button">Done</button></div>
 </div>
 <div id="notes" class="glass" hidden></div>
 <div id="toast" class="glass" role="status" aria-live="polite"></div>
@@ -225,7 +269,7 @@
 <div id="intro">
   <div class="card glass">
     <h2>OwnAlpha</h2>
-    <p>A presentation you steer with your hand. Swipe to move between scenes, move your hand through the particles, pinch to turn the view. Arrow keys always work too.</p>
+    <p>A presentation you steer with one hand. Wave left or right to change scenes, make a fist or spread your fingers to gather or burst the particles, pinch to turn the view. Press G to tune the gestures. Arrow keys always work too.</p>
     <div class="row">
       <button id="camBtn" class="primary">Start with camera</button>
       <button id="keysBtn">Keyboard and mouse only</button>
@@ -1199,14 +1243,14 @@ $('liveForm').addEventListener('submit', (e) => {
 const state = {
   kick: 1, explode: 0, explodeTarget: 0, rotX: 0, rotY: 0, rotXT: 0, rotYT: 0, zoom: 9, zoomT: 9,
   offX: 2.9, offXT: 2.9, scl: 0.85, sclT: 0.85, switchedAt: 0, lastHandAt: -10, field: 0, fieldT: 0,
-  mouseAt: -10, drag: null, pinch: null,
+  mouseAt: -10, drag: null, pinch: null, condense: 0, condenseT: 0,
 };
 const clock = { t: 0, last: performance.now() };
 const cursorNdc = new THREE.Vector2(0, 0);
 const handVisible = () => clock.t - state.lastHandAt < 0.5;
 
 function onKey(e) {
-  const typing = e.target && e.target.tagName === 'INPUT';
+  const typing = e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT');
   if (typing) { if (e.key === 'Escape') e.target.blur(); return; }
   const k = e.key;
   if (k === 'ArrowRight' || k === ' ' || k === 'PageDown') { e.preventDefault(); go(1); }
@@ -1218,6 +1262,7 @@ function onKey(e) {
   else if (k === 'p' || k === 'P') openNotesWindow();
   else if (k === 'h' || k === 'H') document.body.classList.toggle('clean');
   else if (k === 'c' || k === 'C') { if (hand.landmarker) $('cam').hidden = !$('cam').hidden; }
+  else if (k === 'g' || k === 'G') toggleGestureSettings();
   else if (k === 'f' || k === 'F') { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.(); }
   else if (k === 'e' || k === 'E') state.kick = 1;
   else if (k === 'r' || k === 'R') { state.rotXT = state.rotYT = 0; state.zoomT = 9; }
@@ -1246,65 +1291,163 @@ addEventListener('drop', async (e) => {
 });
 
 // ============================================================
-// 10. Hand tracking: webcam -> MediaPipe -> 21 points per hand -> gestures
+// 10. Hand tracking: webcam -> MediaPipe -> 21 points on one hand -> gestures
+//     Everything works with one hand: wave = page turn, open/close = burst/gather, pinch + drag = rotate.
 // ============================================================
-const hand = { landmarker: null, video: $('video'), lastVideoTime: -1, prevX: null, prevT: 0, vx: 0, lastSwipe: -10, pinching: false };
+const GESTURE_DEFAULTS = { swipeSens: 6, cooldown: 0.6, swipeDir: 'left-next', openCtl: true, fistAt: 0.35, burstAt: 0.82, detect: 6 };
+const GS = { ...GESTURE_DEFAULTS };
+try { Object.assign(GS, JSON.parse(localStorage.getItem('ownalpha.gestures') || '{}')); } catch { /* storage blocked: keep the defaults */ }
+function saveGestures() { try { localStorage.setItem('ownalpha.gestures', JSON.stringify(GS)); } catch { /* storage blocked */ } }
+const swipeNeed = () => lerp(0.34, 0.10, (GS.swipeSens - 1) / 9);      // share of the picture's width one wave must cover
+const detectConf = () => lerp(0.75, 0.3, (GS.detect - 1) / 9);         // lower confidence = finds the hand more easily
+
+const hand = { landmarker: null, video: $('video'), lastVideoTime: -1, aspect: 4 / 3, pinching: false,
+  open: 0.5, trail: [], lastSeen: -10, appearedAt: -10, lastSwipe: -10, lastDir: 0, progress: 0 };
 const overlay = $('overlay'), octx = overlay.getContext('2d');
 const CONN = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
 
 function features(lm) {
-  const d = (a, b) => Math.hypot(lm[a].x - lm[b].x, lm[a].y - lm[b].y);
+  // distances in 3D, with x and depth stretched by the picture's width/height so a turned hand measures the same
+  const a = hand.aspect;
+  const d = (i, j) => Math.hypot((lm[i].x - lm[j].x) * a, lm[i].y - lm[j].y, ((lm[i].z || 0) - (lm[j].z || 0)) * a);
   const palm = d(0, 9) + 1e-6;                                   // wrist to middle-finger root: our ruler
-  const ext = [[8, 5], [12, 9], [16, 13], [20, 17]].map(([tip, root]) => smooth(0.95, 1.6, d(0, tip) / (d(0, root) + 1e-6)));
-  const open = (ext[0] + ext[1] + ext[2] + ext[3]) / 4;          // 0 = fist, 1 = fingers straight
-  const spread = d(8, 20) / palm;                                // index tip to pinky tip: ~1 together, ~2 spread wide
+  const reach = [[8, 5], [12, 9], [16, 13], [20, 17]].map(([tip, root]) => d(0, tip) / (d(0, root) + 1e-6));
+  const ext = (reach[0] + reach[1] + reach[2] + reach[3]) / 4;   // about 1 when curled into a fist, about 1.9 when straight
+  const spread = d(8, 20) / palm;                                // index tip to pinky tip: about 1 together, 2 spread wide
+  const open = 0.6 * smooth(1.05, 1.8, ext) + 0.4 * smooth(0.8, 1.75, spread);   // 0 = fist ... 1 = spread wide
   const pinch = d(4, 8) / palm;                                  // thumb tip to index tip
   const cx = (lm[0].x + lm[5].x + lm[9].x + lm[13].x + lm[17].x) / 5;
   const cy = (lm[0].y + lm[5].y + lm[9].y + lm[13].y + lm[17].y) / 5;
-  return { open, spread, pinch, idx: ext[0], cx, cy, size: palm };
+  return { open, pinch, idx: smooth(0.95, 1.6, reach[0]), cx, cy };
 }
+
+// a page turn = the hand covers enough of the picture's width within 0.4 s, mostly sideways
+function trackSwipe(t, x, y) {
+  const tr = hand.trail;
+  if (t - hand.appearedAt < 0.15) return;                        // ignore the hand sliding into the picture
+  tr.push({ t, x, y });
+  while (tr.length && t - tr[0].t > 0.4) tr.shift();
+  let lo = tr[0], hi = tr[0];
+  for (const p of tr) { if (p.x < lo.x) lo = p; if (p.x > hi.x) hi = p; }
+  const leftward = hi.x - x, rightward = x - lo.x;               // distance since the right-most / left-most point
+  const dir = leftward > rightward ? -1 : 1, dist = Math.max(leftward, rightward), from = dir < 0 ? hi : lo;
+  hand.progress = dir * Math.min(dist / swipeNeed(), 1);
+  if (dist >= swipeNeed() && Math.abs(y - from.y) < dist) fireSwipe(dir, t);
+}
+// a fast wave often carries the hand out of the picture before it covers the full distance: count it anyway
+function edgeSwipe(t) {
+  const tr = hand.trail;
+  if (tr.length < 2 || t - hand.lastSeen > 0.25) { hand.progress = 0; return; }
+  const last = tr[tr.length - 1], dx = last.x - tr[0].x;
+  const nearEdge = dx < 0 ? last.x < 0.22 : last.x > 0.78;
+  if (Math.abs(dx) >= swipeNeed() * 0.5 && nearEdge) fireSwipe(Math.sign(dx), t);
+}
+function fireSwipe(dir, t) {
+  const since = t - hand.lastSwipe;
+  if (since < GS.cooldown) return;                               // one wave, one page
+  if (dir === -hand.lastDir && since < GS.cooldown + 0.4) return; // bringing the hand back is not a wave the other way
+  hand.lastSwipe = t; hand.lastDir = dir; hand.trail.length = 0; hand.progress = 0;
+  const next = GS.swipeDir === 'left-next' ? dir < 0 : dir > 0;
+  go(next ? 1 : -1);
+  toast(next ? 'Next ›' : '‹ Back');
+}
+
 function processHands(hands, t) {
   const label = $('gesture');
-  if (!hands.length) { label.textContent = 'No hand in view'; hand.pinching = false; state.pinch = null; return; }
-  if (t - state.lastHandAt > 0.3) { hand.prevX = null; hand.vx = 0; }
-  state.lastHandAt = t;
-  const feats = hands.map(features);
-  const main = feats.reduce((a, b) => (b.size > a.size ? b : a));
-  const sx = 1 - main.cx, sy = main.cy;                          // mirror so moving right moves right
+  if (!hands.length) {
+    if (hand.pinching) { hand.pinching = false; state.pinch = null; }
+    edgeSwipe(t);
+    label.textContent = 'No hand in view';
+    $('cam').classList.add('nohand');
+    updateMeters();
+    return;
+  }
+  $('cam').classList.remove('nohand');
+  if (t - hand.lastSeen > 0.3) { hand.trail.length = 0; hand.appearedAt = t; }   // the hand is back: start a fresh trail
+  hand.lastSeen = t; state.lastHandAt = t;
+  const f = features(hands[0]);
+  const sx = 1 - f.cx, sy = f.cy;                                // mirror so moving right moves right
   cursorNdc.set(sx * 2 - 1, -(sy * 2 - 1));
+  hand.open = lerp(hand.open, f.open, 0.5);                      // light smoothing so the particles do not flicker
+  const o = hand.open;
 
-  // pinch with hysteresis: closes under 0.22 x palm, opens again above 0.38
-  if (!hand.pinching && main.pinch < 0.22 && main.idx > 0.25) {   // index partly straight, so a fist is not a pinch
+  // pinch with hysteresis: closes under 0.25 x palm, opens again above 0.4
+  if (!hand.pinching && f.pinch < 0.25 && f.idx > 0.25) {         // index partly straight, so a fist is not a pinch
     hand.pinching = true; state.pinch = { x: sx, y: sy, rx: state.rotXT, ry: state.rotYT }; }
-  else if (hand.pinching && main.pinch > 0.38) { hand.pinching = false; state.pinch = null; }
+  else if (hand.pinching && (f.pinch > 0.4 || f.idx < 0.15)) { hand.pinching = false; state.pinch = null; }   // let go, or curled into a fist
   if (hand.pinching && state.pinch) {                            // pinch and drag = rotate
     state.rotYT = state.pinch.ry + (sx - state.pinch.x) * 4;
     state.rotXT = clamp(state.pinch.rx + (sy - state.pinch.y) * 3, -0.9, 0.9);
   }
 
-  // spread fingers wide = burst; an ordinary open hand does not burst
-  state.explodeTarget = hand.pinching ? 0 : smooth(0.75, 1.0, main.open) * smooth(1.35, 1.85, main.spread);
-  state.fieldT = hand.pinching ? 0 : smooth(0.35, 0.7, main.open);   // open hand pushes particles, fist passes through
+  // how open the hand is drives the particles: fist gathers them, wide-spread fingers burst them
+  if (hand.pinching) { state.explodeTarget = 0; state.condenseT = 0; state.fieldT = 0; }
+  else if (GS.openCtl) {
+    state.explodeTarget = smooth(GS.burstAt, Math.min(1, GS.burstAt + 0.12), o);
+    state.condenseT = 1 - smooth(GS.fistAt * 0.5, GS.fistAt, o);
+    state.fieldT = smooth(GS.fistAt, GS.fistAt + 0.2, o);         // an open hand pushes particles aside
+  } else { state.explodeTarget = 0; state.condenseT = 0; state.fieldT = smooth(0.3, 0.5, o); }
 
-  // fast swipe = next / previous scene
-  if (hand.prevX !== null) hand.vx = lerp(hand.vx, (sx - hand.prevX) / Math.max(t - hand.prevT, 1 / 120), 0.5);
-  hand.prevX = sx; hand.prevT = t;
-  if (!hand.pinching && Math.abs(hand.vx) > 1.6 && main.open > 0.45 && t - hand.lastSwipe > 1.0) {
-    hand.lastSwipe = t;
-    go(hand.vx < 0 ? 1 : -1);                                    // swipe left = next
-    toast(hand.vx < 0 ? 'Next ›' : '‹ Back');
-    hand.vx = 0;
-  }
+  if (hand.pinching) { hand.trail.length = 0; hand.progress = 0; } else trackSwipe(t, sx, sy);
 
-  // two hands: distance between palms = zoom
-  if (feats.length >= 2) {
-    const dd = Math.hypot(feats[0].cx - feats[1].cx, feats[0].cy - feats[1].cy);
-    state.zoomT = lerp(12.5, 6, smooth(0.15, 0.75, dd));
-  }
+  updateMeters();
   label.textContent = hand.pinching ? 'Pinch · drag to rotate'
-    : state.explodeTarget > 0.5 ? 'Fingers spread · burst'
-    : main.open < 0.3 ? 'Fist · passes through' : 'Open hand · parts the particles';
+    : state.explodeTarget > 0.5 ? 'Spread wide · burst'
+    : state.condenseT > 0.5 ? 'Fist · gather'
+    : 'Open hand · wave to turn the page';
 }
+function updateMeters() {
+  const o = hand.open, p = hand.progress;
+  $('openFill').style.width = `${Math.round(o * 100)}%`;
+  $('openVal').textContent = `${Math.round(o * 100)}%`;
+  $('fistTick').style.left = `${GS.fistAt * 100}%`;
+  $('burstTick').style.left = `${GS.burstAt * 100}%`;
+  const sf = $('swipeFill');
+  sf.style.width = `${Math.abs(p) * 50}%`;
+  sf.style.left = p < 0 ? `${50 - Math.abs(p) * 50}%` : '50%';
+  $('swipeVal').textContent = Math.abs(p) > 0.05 ? (p < 0 ? '←' : '→') : '';
+}
+
+// gesture settings panel (G)
+const GS_UI = [
+  ['gsSens', 'swipeSens', (v) => `${v} / 10`], ['gsCool', 'cooldown', (v) => `${(+v).toFixed(1)} s`],
+  ['gsFist', 'fistAt', (v) => `${Math.round(v * 100)}%`], ['gsBurst', 'burstAt', (v) => `${Math.round(v * 100)}%`],
+  ['gsDet', 'detect', (v) => `${v} / 10`],
+];
+function renderGestureSettings() {
+  for (const [id, key, fmt] of GS_UI) { $(id).value = GS[key]; $(id + 'Out').textContent = fmt(GS[key]); }
+  $('gsDir').value = GS.swipeDir; $('gsOpen').checked = GS.openCtl;
+  $('gsFist').disabled = $('gsBurst').disabled = !GS.openCtl;
+  updateMeters();
+}
+function applyDetection() {
+  if (!hand.landmarker) return;
+  const c = detectConf();
+  hand.landmarker.setOptions({ minHandDetectionConfidence: c, minHandPresenceConfidence: c * 0.8, minTrackingConfidence: c * 0.8 })
+    .catch((e) => console.warn('detection setting', e));
+}
+for (const [id, key] of GS_UI) {
+  $(id).addEventListener('input', () => {
+    GS[key] = +$(id).value;
+    if (key === 'fistAt') GS.burstAt = Math.max(GS.burstAt, GS.fistAt + 0.25);
+    if (key === 'burstAt') GS.fistAt = Math.min(GS.fistAt, GS.burstAt - 0.25);
+    saveGestures(); renderGestureSettings();
+    if (key === 'detect') applyDetection();
+  });
+}
+$('gsDir').addEventListener('change', () => { GS.swipeDir = $('gsDir').value; saveGestures(); });
+$('gsOpen').addEventListener('change', () => { GS.openCtl = $('gsOpen').checked; saveGestures(); renderGestureSettings(); });
+$('gsReset').addEventListener('click', () => { Object.assign(GS, GESTURE_DEFAULTS); saveGestures(); renderGestureSettings(); applyDetection(); });
+$('gsClose').addEventListener('click', () => toggleGestureSettings(false));
+$('gearBtn').addEventListener('click', () => toggleGestureSettings());
+function toggleGestureSettings(show = $('gs').hidden) {
+  $('gs').hidden = !show;
+  if (show) { renderGestureSettings(); if (hand.landmarker) $('cam').hidden = false; }
+  else document.activeElement?.blur?.();
+}
+renderGestureSettings();
+window.OwnAlphaDebug = { processHands, features, state, hand, GS, scene: () => [sceneIdx, stageIdx] };   // for automated tests
+
 function drawSkeleton(hands) {
   const W = overlay.width, H = overlay.height;
   octx.clearRect(0, 0, W, H);
@@ -1328,14 +1471,15 @@ function detectHands(t) {
 async function loadHandModel() {
   const { FilesetResolver, HandLandmarker } = await import(`${MP_URL}/vision_bundle.mjs`);
   const files = await FilesetResolver.forVisionTasks(`${MP_URL}/wasm`);
-  const opts = (delegate) => ({ baseOptions: { modelAssetPath: HAND_MODEL, delegate }, runningMode: 'VIDEO', numHands: 2,
-    minHandDetectionConfidence: 0.6, minHandPresenceConfidence: 0.5, minTrackingConfidence: 0.5 });
+  const c = detectConf();                                         // one hand: faster and steadier tracking
+  const opts = (delegate) => ({ baseOptions: { modelAssetPath: HAND_MODEL, delegate }, runningMode: 'VIDEO', numHands: 1,
+    minHandDetectionConfidence: c, minHandPresenceConfidence: c * 0.8, minTrackingConfidence: c * 0.8 });
   try { return await HandLandmarker.createFromOptions(files, opts('GPU')); }
   catch { return await HandLandmarker.createFromOptions(files, opts('CPU')); }
 }
 async function openCamera() {
   if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error('no media'), { name: 'NoMedia' });
-  const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, facingMode: 'user' }, audio: false });
+  const stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 60 }, facingMode: 'user' }, audio: false });
   hand.video.srcObject = stream;
   await hand.video.play();
 }
@@ -1356,9 +1500,10 @@ async function startCamera() {
     const [lm] = await Promise.race([Promise.all([loadHandModel(), openCamera()]), timeout]);
     hand.landmarker = lm;
     overlay.width = hand.video.videoWidth || 640; overlay.height = hand.video.videoHeight || 480;
+    hand.aspect = overlay.width / overlay.height;
     $('cam').hidden = false;
     $('intro').classList.add('hide');
-    toast('Camera on · raise your hand');
+    toast('Camera on · raise one hand · G to tune gestures');
   } catch (err) {
     console.error(err);
     hand.video.srcObject?.getTracks().forEach((tr) => tr.stop());
@@ -1404,7 +1549,7 @@ function frame() {
   if (hand.landmarker) detectHands(t);
   const handOn = handVisible(), mouseOn = !handOn && t - state.mouseAt < 1.5 && !state.drag;
   if (!handOn) {
-    state.explodeTarget = 0;
+    state.explodeTarget = 0; state.condenseT = 0;
     state.fieldT = mouseOn ? 0.8 : 0;
     if (!state.drag && t - state.lastHandAt > 0.6) { state.rotXT *= 0.985; state.rotYT *= 0.985; }   // drift back to the front
   }
@@ -1413,6 +1558,7 @@ function frame() {
 
   state.kick = damp(state.kick, 0, 1.8, dt);
   state.explode = damp(state.explode, state.explodeTarget, 5, dt);
+  state.condense = damp(state.condense, state.condenseT, 4, dt);
   state.field = damp(state.field, state.fieldT, 6, dt);
   state.rotX = damp(state.rotX, state.rotXT, 4, dt);
   state.rotY = damp(state.rotY, state.rotYT, 4, dt);
@@ -1420,7 +1566,7 @@ function frame() {
   const split = SCENES[sceneIdx].layout === 'split';
   state.offX = damp(state.offX, split ? splitOff : 0, 3, dt);
   state.scl = damp(state.scl, split ? splitScale : 1, 3, dt);
-  const E = Math.max(state.explode, state.kick * 0.6);
+  const E = Math.max(state.explode, state.kick * 0.6), Cg = 1 - 0.5 * state.condense;   // Cg < 1: a fist pulls the particles in
   const sway = Math.sin(t * 0.35) * 0.1;
   world.position.set(state.offX, 0, 0);
   world.scale.setScalar(state.scl);
@@ -1460,6 +1606,7 @@ function frame() {
       const rx = tx * ca - tz * sa, rz = tx * sa + tz * ca;
       tx = rx; tz = ty * st + rz * ct; ty = ty * ct - rz * st;
     }
+    if (Cg < 0.999) { tx *= Cg; ty *= Cg; tz *= Cg; }
     if (E > 0.001) {
       const len = Math.hypot(tx, ty, tz) + 0.3, s = E * (1.8 + rnd[i] * 4.5), wob = Math.sin(t * 0.9 + rnd[i] * 40) * 0.35 * E;
       tx += (tx / len * 0.7 + dir[i3] * 0.9) * s + wob * dir[i3 + 1];
