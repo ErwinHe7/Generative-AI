@@ -1,0 +1,20 @@
+{
+  "train": {
+    "neutral": 5441,
+    "bullish": 1716,
+    "bearish": 1278,
+    "total": 8435
+  },
+  "dev": {
+    "neutral": 605,
+    "bullish": 191,
+    "bearish": 142,
+    "total": 938
+  },
+  "test": {
+    "bearish": 345,
+    "bullish": 475,
+    "neutral": 1552,
+    "total": 2372
+  }
+}

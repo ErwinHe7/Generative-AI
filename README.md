@@ -49,6 +49,21 @@ flowchart LR
 6. **Generative outputs**: plain-English explanations per headline and a short "morning brief" over a batch.
 7. **Human-in-the-loop data flywheel**: uncertainty-ranked review queue, analyst feedback, export in the training chat format.
 
+## Results
+
+On 2,372 held-out test headlines (Colab T4 run, 9 December 2026; full numbers in `results/metrics.json` and `results/summary.md`):
+
+| Method | Accuracy | Macro-F1 | ms / headline (T4 GPU) |
+|---|---:|---:|---:|
+| kNN vote over the archive (no language model) | 0.800 | 0.687 | 1.9 |
+| Qwen2.5-0.5B zero-shot | 0.221 | 0.223 | 6.8 |
+| Qwen2.5-0.5B few-shot with retrieved precedents | 0.244 | 0.248 | 19.4 |
+| **Qwen2.5-0.5B + LoRA fine-tuned on the archive** | **0.916** | **0.891** | 12.2 |
+
+Off the shelf, the small model almost never answers "neutral" (3 of 2,372 times), so it fails the task; fine-tuning on the desk's own labels is what makes it work. The trained adapter is in `adapters/ownalpha-lora/`, so `docker compose up --build` serves the fine-tuned model directly.
+
+![Macro-F1 by method](results/macro_f1_by_method.png)
+
 ## Quick start (Docker)
 
 Requirements: Docker Desktop with **at least 4 GB of memory** for the VM, and an internet connection for the first build (it downloads about 2 GB: PyTorch CPU and the base model).

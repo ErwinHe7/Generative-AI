@@ -1,0 +1,211 @@
+{
+  "generated_at": "2026-12-09T05:51:23+00:00",
+  "base_model": "Qwen/Qwen2.5-0.5B-Instruct",
+  "adapter_loaded": true,
+  "test_file": "/content/ownalpha/data/processed/test.jsonl",
+  "test_size": 2372,
+  "label_counts": {
+    "bearish": 345,
+    "bullish": 475,
+    "neutral": 1552
+  },
+  "device": "cuda",
+  "modes": {
+    "knn_baseline": {
+      "accuracy": 0.8002,
+      "macro_f1": 0.6866,
+      "per_class": {
+        "bearish": {
+          "precision": 0.7459,
+          "recall": 0.4,
+          "f1": 0.5208,
+          "support": 345
+        },
+        "bullish": {
+          "precision": 0.709,
+          "recall": 0.6105,
+          "f1": 0.6561,
+          "support": 475
+        },
+        "neutral": {
+          "precision": 0.8268,
+          "recall": 0.9472,
+          "f1": 0.8829,
+          "support": 1552
+        }
+      },
+      "confusion": {
+        "labels": [
+          "bearish",
+          "bullish",
+          "neutral"
+        ],
+        "matrix": [
+          [
+            138,
+            63,
+            144
+          ],
+          [
+            21,
+            290,
+            164
+          ],
+          [
+            26,
+            56,
+            1470
+          ]
+        ]
+      },
+      "ms_per_item": 1.9
+    },
+    "zero_shot": {
+      "accuracy": 0.2209,
+      "macro_f1": 0.2234,
+      "per_class": {
+        "bearish": {
+          "precision": 0.1865,
+          "recall": 0.913,
+          "f1": 0.3097,
+          "support": 345
+        },
+        "bullish": {
+          "precision": 0.3029,
+          "recall": 0.4337,
+          "f1": 0.3567,
+          "support": 475
+        },
+        "neutral": {
+          "precision": 1.0,
+          "recall": 0.0019,
+          "f1": 0.0039,
+          "support": 1552
+        }
+      },
+      "confusion": {
+        "labels": [
+          "bearish",
+          "bullish",
+          "neutral"
+        ],
+        "matrix": [
+          [
+            315,
+            30,
+            0
+          ],
+          [
+            269,
+            206,
+            0
+          ],
+          [
+            1105,
+            444,
+            3
+          ]
+        ]
+      },
+      "ms_per_item": 6.8
+    },
+    "few_shot_rag": {
+      "accuracy": 0.2437,
+      "macro_f1": 0.2485,
+      "per_class": {
+        "bearish": {
+          "precision": 0.2015,
+          "recall": 0.6174,
+          "f1": 0.3039,
+          "support": 345
+        },
+        "bullish": {
+          "precision": 0.1912,
+          "recall": 0.4484,
+          "f1": 0.2681,
+          "support": 475
+        },
+        "neutral": {
+          "precision": 0.7562,
+          "recall": 0.0979,
+          "f1": 0.1734,
+          "support": 1552
+        }
+      },
+      "confusion": {
+        "labels": [
+          "bearish",
+          "bullish",
+          "neutral"
+        ],
+        "matrix": [
+          [
+            213,
+            123,
+            9
+          ],
+          [
+            222,
+            213,
+            40
+          ],
+          [
+            622,
+            778,
+            152
+          ]
+        ]
+      },
+      "ms_per_item": 19.4
+    },
+    "fine_tuned": {
+      "accuracy": 0.9161,
+      "macro_f1": 0.8915,
+      "per_class": {
+        "bearish": {
+          "precision": 0.8618,
+          "recall": 0.8493,
+          "f1": 0.8555,
+          "support": 345
+        },
+        "bullish": {
+          "precision": 0.8987,
+          "recall": 0.8589,
+          "f1": 0.8784,
+          "support": 475
+        },
+        "neutral": {
+          "precision": 0.9328,
+          "recall": 0.9485,
+          "f1": 0.9406,
+          "support": 1552
+        }
+      },
+      "confusion": {
+        "labels": [
+          "bearish",
+          "bullish",
+          "neutral"
+        ],
+        "matrix": [
+          [
+            293,
+            5,
+            47
+          ],
+          [
+            8,
+            408,
+            59
+          ],
+          [
+            39,
+            41,
+            1472
+          ]
+        ]
+      },
+      "ms_per_item": 12.2
+    }
+  }
+}
