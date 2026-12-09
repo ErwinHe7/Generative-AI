@@ -541,7 +541,7 @@ const SCENES = [
           dust(1),
         ], { bloom: 0.95 });
       } }],
-    notes: 'Hi, I am Guantao He. [Spread your fingers to burst the particles, then relax your hand.] Our project is OwnAlpha: an AI analyst that a trading desk can own instead of rent. The whole presentation runs on the same idea: everything you see is drawn on this laptop and steered by my hand. In the next few minutes: the problem, what we built, how well it works, and how anyone can run it.',
+    notes: 'Hi, I am Guantao He. [Spread your fingers to burst the particles, then relax your hand.] My project is OwnAlpha: an AI analyst that a trading desk can own instead of rent. The whole presentation runs on the same idea: everything you see is drawn on this laptop and steered by my hand. In the next few minutes: the problem, what I built, how well it works, and how anyone can run it.',
   },
   {
     id: 'problem', layout: 'split',
@@ -589,7 +589,7 @@ const SCENES = [
           ], { anchors: [A(0, -0.62, 'Your model', 'open weights + your adapter', 'c', true), A(0, -2.05, 'Your computer', 'no data leaves')] });
         } },
     ],
-    notes: 'So our idea: own the model instead of renting it. [Swipe once: the cloud collapses into the laptop.] A small, free, open model runs on your own computer, learns the calls your desk has already made, and keeps learning from your analysts. This is not just a classroom idea. Bridgewater worked with Thinking Machines Lab and reported that an open model tuned on its own examples beat the big commercial models on its internal finance test, at roughly one fourteenth of the cost. Those are their own numbers. And Y Combinator’s latest request for startups, Own Your Intelligence, asks for exactly this.',
+    notes: 'So my idea: own the model instead of renting it. [Swipe once: the cloud collapses into the laptop.] A small, free, open model runs on your own computer, learns the calls your desk has already made, and keeps learning from your analysts. This is not just a classroom idea. Bridgewater worked with Thinking Machines Lab and reported that an open model tuned on its own examples beat the big commercial models on its internal finance test, at roughly one fourteenth of the cost. Those are their own numbers. And Y Combinator’s latest request for startups, Own Your Intelligence, asks for exactly this.',
   },
   {
     id: 'what', layout: 'split',
@@ -651,11 +651,11 @@ const SCENES = [
           A(0, 1.85, 'Your computer', 'one container · no GPU · only public headlines come in', 'c', false, true),
         ] });
       } }],
-    notes: 'Under the hood there are four steps, and all of them run on your own computer. One, a headline comes in. Two, OwnAlpha searches the desk’s archive for the most similar headlines it has already judged. Three, a small open model, Qwen 2.5 with half a billion parameters, weighs the three possible labels. We read its probabilities directly instead of letting it write free text, so it always answers with exactly one label and a confidence. Four, it returns the answer and saves it so an analyst can review it. [Move your hand through the box: the particles part around it.] Training is separate; we used a free Google Colab GPU.',
+    notes: 'Under the hood there are four steps, and all of them run on your own computer. One, a headline comes in. Two, OwnAlpha searches the desk’s archive for the most similar headlines it has already judged. Three, a small open model, Qwen 2.5 with half a billion parameters, weighs the three possible labels. I read its probabilities directly instead of letting it write free text, so it always answers with exactly one label and a confidence. Four, it returns the answer and saves it so an analyst can review it. [Move your hand through the box: the particles part around it.] Training is separate; I used a free Google Colab GPU.',
   },
   {
     id: 'ladder', layout: 'split',
-    stages: [{ eyebrow: 'What we compared', title: 'Four ways to answer, from off-the-shelf to owned',
+    stages: [{ eyebrow: 'What I compared', title: 'Four ways to answer, from off-the-shelf to owned',
       body: ['Same model, same unseen headlines. Only the desk’s own knowledge changes.'],
       build() {
         const xs = [-3.45, -1.15, 1.15, 3.45], y = 0.25, R = seeded(5), dots = [];
@@ -672,7 +672,7 @@ const SCENES = [
           dust(0.6),
         ], { anchors: METHODS.map(([, name, sub], k) => A(xs[k], y - 1.35, name, sub, 'c', k === 3)) });
       } }],
-    notes: 'To show what owning a model actually adds, we compared four ways of answering. The first uses no AI model at all: the 15 most similar past headlines vote. The second asks the open model cold, with just instructions. The third first shows the model the six most similar past calls, which is called retrieval-augmented prompting. The fourth is the owned version: we fine-tune the model on the desk’s own labels with a technique called LoRA, which changes only about 2 percent of its settings and saves them as a small file the desk keeps.',
+    notes: 'To show what owning a model actually adds, I compared four ways of answering. The first uses no AI model at all: the 15 most similar past headlines vote. The second asks the open model cold, with just instructions. The third first shows the model the six most similar past calls, which is called retrieval-augmented prompting. The fourth is the owned version: I fine-tune the model on the desk’s own labels with a technique called LoRA, which changes only about 2 percent of its settings and saves them as a small file the desk keeps.',
   },
   {
     id: 'results', layout: 'split',
@@ -682,7 +682,7 @@ const SCENES = [
         { id: 'resultsNote', small: '' },
       ],
       build() { return buildResults(); } }],
-    notes: 'Here is how the four methods scored on headlines none of them had seen. The score is macro-F1: it checks each of the three labels separately and averages them, so getting the rarer bullish and bearish headlines right counts as much as the common neutral ones. The trained model scores 0.89, against 0.22 for the same model asked cold and 0.69 for the simple look-up. Off the shelf, the small model almost never answers neutral, so it fails the task; ten minutes of fine-tuning on the desk’s own labels fixes that. [If the Claude bar is there: that is a large rented model scored on a sample of the same test headlines. Compare it with our small owned model on that same sample, and remind people ours is free, private and runs on a laptop.]',
+    notes: 'Here is how the four methods scored on headlines none of them had seen. The score is macro-F1: it checks each of the three labels separately and averages them, so getting the rarer bullish and bearish headlines right counts as much as the common neutral ones. The trained model scores 0.89, against 0.22 for the same model asked cold and 0.69 for the simple look-up. Off the shelf, the small model almost never answers neutral, so it fails the task; ten minutes of fine-tuning on the desk’s own labels fixes that. [If the Claude bar is there: that is a large rented model scored on a sample of the same test headlines. Compare it with my small owned model on that same sample, and remind people ours is free, private and runs on a laptop.]',
   },
   {
     id: 'loop', layout: 'split',
@@ -708,7 +708,7 @@ const SCENES = [
           dust(0.5),
         ], { anchors });
       } }],
-    notes: 'This is the part that makes it yours. Every answer is saved locally. The answers the model is least sure about go to the top of a review queue, because that is where an analyst’s minute is worth most. The analyst fixes a label with one click. Those corrections become the next round of training data, and we train a new version. Then a safety check: the new version replaces the old one only if its score on the test set does not drop. A rented model can’t do this.',
+    notes: 'This is the part that makes it yours. Every answer is saved locally. The answers the model is least sure about go to the top of a review queue, because that is where an analyst’s minute is worth most. The analyst fixes a label with one click. Those corrections become the next round of training data, and I train a new version. Then a safety check: the new version replaces the old one only if its score on the test set does not drop. A rented model can’t do this.',
   },
   {
     id: 'run', layout: 'split',
@@ -751,7 +751,7 @@ const SCENES = [
           A(-2.3, 1.6, 'Not a forecast', '', 'l'), A(2.3, 1.6, 'Noisy labels', '', 'r'),
           A(-2.3, -1.6, 'Small model', '', 'l'), A(2.3, -1.6, 'Words, not meaning', '', 'r')] });
       } }],
-    notes: 'We want to be clear about the limits. A label describes the tone of a headline, not what the price did next, so this is not a forecast and not investment advice; the app says so. For this project our stand-in for a desk’s archive is a public dataset of English finance tweets whose labels were never documented, so some are wrong. The model is small on purpose: that buys privacy and speed but costs accuracy. And the precedent search matches words, not meaning. Next steps: label against real price moves, a meaning-based search, and larger open models.',
+    notes: 'I want to be clear about the limits. A label describes the tone of a headline, not what the price did next, so this is not a forecast and not investment advice; the app says so. For this project my stand-in for a desk’s archive is a public dataset of English finance tweets whose labels were never documented, so some are wrong. The model is small on purpose: that buys privacy and speed but costs accuracy. And the precedent search matches words, not meaning. Next steps: label against real price moves, a meaning-based search, and larger open models.',
   },
   {
     id: 'takeaways', layout: 'split',
@@ -770,7 +770,7 @@ const SCENES = [
           dust(0.6),
         ], { spin: 0.25, tilt: 0.42, bloom: 0.95 });
       } }],
-    notes: 'To wrap up, three things. Privacy doesn’t need the cloud: the whole analyst runs on an ordinary computer and no headline leaves it. We didn’t just claim that owning a model helps, we measured it, comparing off-the-shelf methods with the version tuned on the desk’s own calls on the same unseen headlines. And it gets better with use: every correction feeds the next version, which ships only if it scores at least as well. The code and the report are linked on screen. [Spread your hand one last time.] Thank you!',
+    notes: 'To wrap up, three things. Privacy doesn’t need the cloud: the whole analyst runs on an ordinary computer and no headline leaves it. I didn’t just claim that owning a model helps, I measured it, comparing off-the-shelf methods with the version tuned on the desk’s own calls on the same unseen headlines. And it gets better with use: every correction feeds the next version, which ships only if it scores at least as well. The code and the report are linked on screen. [Spread your hand one last time.] Thank you!',
   },
 ];
 
