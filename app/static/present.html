@@ -251,8 +251,8 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 // ============================================================
 // 0. Things to edit before recording
 // ============================================================
-const TEAM = '[Group member names]';
-const LINKS = 'Code: [GitHub link]  ·  Report: [report link]';
+const TEAM = 'Guantao He · gh2722';
+const LINKS = 'Code: github.com/ErwinHe7/Generative-AI';
 // If you present without the server, paste the "modes" object of results/metrics.json here
 // (or just drag the file onto the page). Example: { "fine_tuned": { "macro_f1": 0.8, ... }, ... }
 const RESULTS_FALLBACK = {"knn_baseline": {"accuracy": 0.8002, "macro_f1": 0.6866, "ms_per_item": 1.9}, "zero_shot": {"accuracy": 0.2209, "macro_f1": 0.2234, "ms_per_item": 6.8}, "few_shot_rag": {"accuracy": 0.2437, "macro_f1": 0.2485, "ms_per_item": 19.4}, "fine_tuned": {"accuracy": 0.9161, "macro_f1": 0.8915, "ms_per_item": 12.2}};  // from results/metrics.json (Colab T4 run, 9 Dec 2026)
@@ -541,7 +541,7 @@ const SCENES = [
           dust(1),
         ], { bloom: 0.95 });
       } }],
-    notes: 'Hi, we are [names]. [Spread your fingers to burst the particles, then relax your hand.] Our project is OwnAlpha: an AI analyst that a trading desk can own instead of rent. The whole presentation runs on the same idea: everything you see is drawn on this laptop and steered by my hand. In the next few minutes: the problem, what we built, how well it works, and how anyone can run it.',
+    notes: 'Hi, I am Guantao He. [Spread your fingers to burst the particles, then relax your hand.] Our project is OwnAlpha: an AI analyst that a trading desk can own instead of rent. The whole presentation runs on the same idea: everything you see is drawn on this laptop and steered by my hand. In the next few minutes: the problem, what we built, how well it works, and how anyone can run it.',
   },
   {
     id: 'problem', layout: 'split',
@@ -682,7 +682,7 @@ const SCENES = [
         { id: 'resultsNote', small: '' },
       ],
       build() { return buildResults(); } }],
-    notes: 'Here is how the four methods scored on headlines none of them had seen. The score is macro-F1: it checks each of the three labels separately and averages them, so getting the rarer bullish and bearish headlines right counts as much as the common neutral ones. [Point at the bars and say the winner and the gap, for example: the trained model scored __ against __ for asking cold.] [Mention the speed shown next to each bar: milliseconds per headline on this computer.] [If the Claude bar is there: that is a large rented model scored on a sample of the same test headlines. Compare it with our small owned model on that same sample, and remind people ours is free, private and runs on a laptop.]',
+    notes: 'Here is how the four methods scored on headlines none of them had seen. The score is macro-F1: it checks each of the three labels separately and averages them, so getting the rarer bullish and bearish headlines right counts as much as the common neutral ones. The trained model scores 0.89, against 0.22 for the same model asked cold and 0.69 for the simple look-up. Off the shelf, the small model almost never answers neutral, so it fails the task; ten minutes of fine-tuning on the desk’s own labels fixes that. [If the Claude bar is there: that is a large rented model scored on a sample of the same test headlines. Compare it with our small owned model on that same sample, and remind people ours is free, private and runs on a laptop.]',
   },
   {
     id: 'loop', layout: 'split',
